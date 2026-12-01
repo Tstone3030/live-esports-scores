@@ -22,8 +22,9 @@ and forwards read-only GraphQL queries to GRID, with a 5s edge cache.
 2. Put the Worker URL in `site/config.js`.
 3. Repo Settings → Pages → Source: **GitHub Actions**. Push to `main` to deploy.
 
-## Needs verification
+## Notes
 
-- Series State endpoint `https://api-op.grid.gg/live-data-feed/series-state/graphql` and the `x-api-key` header come from GRID's help center.
-- The Central Data endpoint, and all field names in `site/queries.js`, are **unverified** (GRID docs weren't reachable when this was scaffolded). Use `site/explorer.html` (introspection through the proxy) and fix the queries.
-- Confirm your GRID key's tier includes live Dota 2 / CS2 data; open-access live data may be delayed.
+- Endpoints and field names in `site/queries.js` were checked against GRID's Central Data and Series State schema docs and introspection through the proxy.
+- The site looks up the Dota 2 and CS2 title IDs from Central Data. If your key's tier doesn't include a title, the page says so.
+- Check your GRID tier's usage terms, rate limits and any live-data delay before making the site public. Polling defaults to 30s (`site/config.js`).
+- Redeploy the Worker (`npx wrangler deploy` from `worker/`) after changing anything in `worker/`.

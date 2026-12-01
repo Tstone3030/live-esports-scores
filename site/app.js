@@ -1,8 +1,9 @@
 const { WORKER_URL, POLL_MS } = window.CONFIG;
 const Q = window.QUERIES;
-const GAMES = { dota2: /dota/i, cs2: /counter-?strike|cs2/i };
+const GAMES = { dota2: /dota/i, cs2: /counter-?strike|cs\s?2/i };
 let active = "dota2";
 let timer;
+let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central Data
 
 async function gql(path, query, variables = {}) {
   const res = await fetch(WORKER_URL + path, {
@@ -10,8 +11,8 @@ async function gql(path, query, variables = {}) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
-  if (!res.ok) throw new Error(`${path} ${res.status}`);
-  const json = await res.json();
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json) throw new Error(`${path} ${res.status}`);
   if (json.errors) throw new Error(json.errors.map((e) => e.message).join("; "));
   return json.data;
 }
@@ -24,26 +25,41 @@ const el = (tag, cls, text) => {
   return e;
 };
 
+async function resolveTitles() {
+  if (titleIds) return titleIds;
+  const { titles } = await gql("/central-data", Q.titles);
+  titleIds = {};
+  for (const [key, re] of Object.entries(GAMES)) {
+    const t = titles.find((x) => re.test(x.name) || re.test(x.nameShortened));
+    if (t) titleIds[key] = t.id;
+  }
+  return titleIds;
+}
+
 function card(series, state) {
   const c = el("article", "card");
-  const head = el("div", "meta", `${series.tournament?.name ?? ""} · ${series.title?.nameShortened ?? ""}`);
-  c.append(head);
-  const names = (series.teams ?? []).map((t) => t.baseInfo?.name);
-  const teams = state?.teams?.length ? state.teams : names.map((name) => ({ name, score: "–" }));
+  c.append(el("div", "meta", [series.tournament?.nameShortened, series.format?.nameShortened].filter(Boolean).join(" · ")));
+
+  const teams = state?.teams?.length
+    ? state.teams
+    : (series.teams ?? []).map((t) => ({ name: t.baseInfo?.name, score: "–" }));
   teams.forEach((t) => {
     const row = el("div", "team" + (t.won ? " won" : ""));
     row.append(el("span", "name", t.name ?? "TBD"), el("span", "score", String(t.score ?? "–")));
     c.append(row);
   });
-  const status = !state ? "Scheduled" : state.finished ? "Final" : state.started ? "LIVE" : "Upcoming";
+
+  let status = "Scheduled";
+  if (state?.finished) status = "Final";
+  else if (state?.started) status = "Live";
   const s = el("div", "status " + status.toLowerCase(), status);
-  if (status === "Scheduled" || status === "Upcoming") {
-    s.textContent += " · " + new Date(series.startTimeScheduled).toLocaleString();
-  }
+  if (status === "Scheduled") s.textContent += " · " + new Date(series.startTimeScheduled).toLocaleString();
   c.append(s);
-  (state?.games ?? []).forEach((g) => {
+
+  (state?.games ?? []).filter((g) => g.started).forEach((g, i) => {
     const line = (g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ");
-    c.append(el("div", "game", `Game ${g.sequenceNumber}: ${line}`));
+    const where = g.map?.name ? ` (${g.map.name})` : "";
+    c.append(el("div", "game", `Game ${i + 1}${where}: ${line}${g.finished ? "" : " • in progress"}`));
   });
   return c;
 }
@@ -51,14 +67,18 @@ function card(series, state) {
 async function refresh() {
   const list = $("#list");
   try {
+    const ids = await resolveTitles();
+    if (!ids[active]) {
+      list.replaceChildren(el("p", "error", "This GRID key can't see that title. Check your access tier."));
+      return;
+    }
     const now = Date.now();
     const data = await gql("/central-data", Q.seriesList, {
-      from: new Date(now - 6 * 3600e3).toISOString(),
+      titleId: ids[active],
+      from: new Date(now - 12 * 3600e3).toISOString(),
       to: new Date(now + 24 * 3600e3).toISOString(),
     });
-    const series = data.allSeries.edges
-      .map((e) => e.node)
-      .filter((s) => GAMES[active].test(s.title?.name ?? s.title?.nameShortened ?? ""));
+    const series = data.allSeries.edges.map((e) => e.node);
     const states = await Promise.all(
       series.map((s) => gql("/series-state", Q.seriesState, { id: s.id }).then((d) => d.seriesState).catch(() => null))
     );

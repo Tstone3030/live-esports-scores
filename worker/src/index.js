@@ -2,14 +2,14 @@
 // Keeps GRID_API_KEY server-side so it never ships to the browser.
 
 const UPSTREAMS = {
-  // Verified endpoint (GRID help center).
+  // Verified (GRID help center, and introspection through this proxy).
   "/series-state": "https://api-op.grid.gg/live-data-feed/series-state/graphql",
-  // Central Data Feed endpoint - NOT verified from docs; confirm against GRID docs.
+  // Central Data (verified via introspection through this proxy).
   "/central-data": "https://api-op.grid.gg/central-data/graphql",
 };
 
 const MAX_BODY_BYTES = 20_000;
-const CACHE_SECONDS = 5;
+const CACHE_SECONDS = 15;
 
 function cors(env, request) {
   const allowed = env.ALLOWED_ORIGIN || "*";

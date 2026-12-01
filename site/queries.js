@@ -1,37 +1,51 @@
-// GraphQL queries. IMPORTANT: field names below are written from memory of GRID's
-// schema and were NOT verified (GRID docs were unreachable when this was scaffolded).
-// Open explorer.html to run introspection through the proxy and correct them.
+// GraphQL queries. Field names verified against GRID's Central Data and
+// Series State schema docs.
 
 window.QUERIES = {
-  // Central Data: upcoming/recent series. Filtered to Dota 2 / CS2 client-side by title name.
+  // Central Data: all titles visible to the API key (used to find Dota 2 / CS2 IDs).
+  titles: `query Titles { titles { id name nameShortened } }`,
+
+  // Central Data: series in a time window for one title.
   seriesList: `
-    query SeriesList($from: String!, $to: String!) {
+    query SeriesList($titleId: ID!, $from: String!, $to: String!) {
       allSeries(
-        filter: { startTimeScheduled: { gte: $from, lte: $to } }
+        filter: {
+          titleIds: { in: [$titleId] }
+          startTimeScheduled: { gte: $from, lte: $to }
+        }
         orderBy: StartTimeScheduled
-        first: 50
+        orderDirection: ASC
+        first: 20
       ) {
         edges { node {
           id
           startTimeScheduled
-          title { name nameShortened }
-          tournament { name }
-          teams { baseInfo { name } }
+          title { nameShortened }
+          tournament { nameShortened }
+          format { nameShortened }
+          teams { baseInfo { name nameShortened } }
         } }
       }
     }`,
 
-  // Series State: live state for one series.
+  // Series State: state of one series (live snapshot or final result).
   seriesState: `
     query SeriesState($id: ID!) {
       seriesState(id: $id) {
         id
         valid
-        updatedAt
         started
         finished
-        teams { name score won }
-        games { sequenceNumber started finished teams { name score } }
+        updatedAt
+        format
+        teams { id name score won }
+        games {
+          id
+          started
+          finished
+          map { name }
+          teams { id name score won }
+        }
       }
     }`,
 
