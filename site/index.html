@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Esports Scores</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Live Esports Scores</h1>
+    <nav>
+      <button class="on" data-game="dota2">Dota 2</button>
+      <button data-game="cs2">CS2</button>
+    </nav>
+    <span id="updated"></span>
+  </header>
+  <main id="list"><p class="empty">Loading…</p></main>
+  <footer>Data: GRID. <a href="explorer.html">Schema explorer</a></footer>
+  <script src="config.js"></script>
+  <script src="queries.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
