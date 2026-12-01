@@ -4,6 +4,6 @@ compatibility_date = "2024-11-01"
 
 [vars]
 # Set to your GitHub Pages origin, e.g. https://<user>.github.io
-ALLOWED_ORIGIN = "*"
+ALLOWED_ORIGIN = "https://tstone3030.github.io"
 
 # Secret (not stored here):  npx wrangler secret put GRID_API_KEY
