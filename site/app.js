@@ -136,8 +136,44 @@ function healthText(p) {
   return p.maxHealth ? `${p.currentHealth}/${p.maxHealth} HP` : `${p.currentHealth} HP`;
 }
 
+// Games combined by the "Maps 1+2" tab: first 2 of a best-of-3, first 3 of a best-of-5.
+function comboCount(st) {
+  const n = Number(/(\d+)/.exec(st.format ?? "")?.[1]);
+  if (n === 3) return 2;
+  if (n === 5) return 3;
+  return 0;
+}
+
+function comboGames(st) {
+  const n = comboCount(st);
+  return n ? (st.games ?? []).slice(0, n).filter((g) => g.started) : [];
+}
+
+// Sum per-game player stats across the combined games, matched by team and player id.
+function comboTeams(games) {
+  const SUM = ["kills", "deaths", "killAssistsGiven", "headshots", "damageDealt"];
+  const teams = new Map();
+  for (const g of games) {
+    for (const t of g.teams ?? []) {
+      const cur = teams.get(t.id) ?? { id: t.id, name: t.name, players: new Map() };
+      for (const p of t.players ?? []) {
+        const acc = cur.players.get(p.id) ?? { id: p.id, name: p.name };
+        for (const k of SUM) if (p[k] != null) acc[k] = (acc[k] ?? 0) + p[k];
+        cur.players.set(p.id, acc);
+      }
+      teams.set(t.id, cur);
+    }
+  }
+  return [...teams.values()].map((t) => ({ ...t, players: [...t.players.values()] }));
+}
+
 function teamTable(game, view, players) {
   const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  if (view === "combo") {
+    return game === "cs2"
+      ? table(["Player", "K", "D", "A", "DMG", "HS"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.headshots]))
+      : table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
+  }
   if (view === "total") {
     if (game === "cs2") {
       return table(["Player", "K", "D", "A", "HS"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.headshots]));
@@ -248,15 +284,17 @@ function renderDetail(st) {
     tabs.append(b);
   };
   addTab("total", "Series total");
+  const combo = comboGames(st);
+  if (combo.length >= 2) addTab("combo", `Maps 1-${combo.length}${combo.length < comboCount(st) || combo.some((g) => !g.finished) ? " (so far)" : ""}`);
   (st.games ?? []).forEach((g, i) => {
     if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
   });
   wrap.append(tabs);
-  if (view !== "total" && st.games?.[view]) {
+  if (view !== "total" && view !== "combo" && st.games?.[view]) {
     wrap.append(game === "cs2" ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
   }
 
-  const teams = view === "total" ? st.teams : st.games?.[view]?.teams;
+  const teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
   const grid = el("div", "team-tables");
   (teams ?? []).forEach((t) => {
     const box = el("div", "team-box");
