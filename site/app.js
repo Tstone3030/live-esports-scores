@@ -1,6 +1,9 @@
 const { WORKER_URL, POLL_MS } = window.CONFIG;
 const Q = window.QUERIES;
-const GAMES = { dota2: /dota/i, cs2: /counter-?strike|cs\s?2/i };
+const GAMES = {
+  dota2: /\bdota\s?2\b|defense of the ancients 2/i,
+  cs2: /\bcs\s?2\b|counter-?strike\s?2/i,
+};
 let active = "dota2";
 let timer;
 let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central Data
