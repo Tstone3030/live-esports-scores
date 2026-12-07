@@ -129,6 +129,9 @@ function table(headers, rows) {
   return t;
 }
 
+// CS2 kills with headshots in parentheses, e.g. 42(12).
+const kHs = (p) => (p.kills == null ? null : p.headshots == null ? p.kills : `${p.kills}(${p.headshots})`);
+
 function healthText(p) {
   if (p.alive == null) return null;
   if (!p.alive) return "Dead";
@@ -171,19 +174,19 @@ function teamTable(game, view, players) {
   const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
   if (view === "combo") {
     return game === "cs2"
-      ? table(["Player", "K", "D", "A", "DMG", "HS"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.headshots]))
+      ? table(["Player", "K(HS)", "D", "A", "DMG"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt]))
       : table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
   }
   if (view === "total") {
     if (game === "cs2") {
-      return table(["Player", "K", "D", "A", "HS"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.headshots]));
+      return table(["Player", "K(HS)", "D", "A"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven]));
     }
     return table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
   }
   if (game === "cs2") {
     return table(
-      ["Player", "K", "D", "A", "DMG", "HS", "Money", "Status"],
-      sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.headshots, p.money, healthText(p)])
+      ["Player", "K(HS)", "D", "A", "DMG", "Money", "Status"],
+      sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.money, healthText(p)])
     );
   }
   return table(
