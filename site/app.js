@@ -209,10 +209,24 @@ function statusOf(series, state, now) {
   return new Date(series.startTimeScheduled).getTime() <= now ? "live?" : "upcoming";
 }
 
-async function stateFor(series, now) {
+// GRID rate-limits per key (20-40 requests/min by default), so cap new fetches per refresh
+// and run them a few at a time. Anything skipped is picked up on the next poll.
+const MAX_FETCHES_PER_REFRESH = 8;
+const CONCURRENCY = 3;
+
+async function mapLimit(items, limit, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++]);
+  }));
+}
+
+async function stateFor(series, now, budget) {
   if (finishedStates.has(series.id)) return finishedStates.get(series.id);
   // Don't query series that start more than 15 minutes from now; they have no state yet.
   if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return null;
+  if (budget.left <= 0) return null;
+  budget.left--;
   try {
     const d = await gql("/series-state", Q.seriesState, { id: series.id });
     const st = d.seriesState;
@@ -241,8 +255,12 @@ async function refresh() {
       to: new Date(now + 24 * 3600e3).toISOString(),
     });
     const series = data.allSeries.edges.map((e) => e.node);
-    const states = await Promise.all(series.map((s) => stateFor(s, now)));
-    const order = { live: 0, "live?": 0, upcoming: 1, final: 2 };
+    const budget = { left: MAX_FETCHES_PER_REFRESH };
+    const stateById = new Map();
+    const mostRecentFirst = [...series].sort((a, b) => new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
+    await mapLimit(mostRecentFirst, CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
+    const states = series.map((s) => stateById.get(s.id) ?? null);
+    const order = { live: 0, "live?": 1, upcoming: 1, final: 2 };
     const rows = series
       .map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }))
       .sort((a, b) => order[a.k] - order[b.k] || (a.k === "final"

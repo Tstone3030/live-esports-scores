@@ -9,7 +9,14 @@ const UPSTREAMS = {
 };
 
 const MAX_BODY_BYTES = 20_000;
-const CACHE_SECONDS = 15;
+
+// Cache lifetime in seconds, by query type.
+function ttlFor(body, json) {
+  if (/query\s+Titles\b/.test(body)) return 3600; // title list barely changes
+  if (json.data?.seriesState?.finished) return 3600; // finished series never change
+  if (/query\s+SeriesList\b/.test(body)) return 60; // schedule
+  return 30; // live series state / detail
+}
 
 function cors(env, request) {
   const allowed = env.ALLOWED_ORIGIN || "*";
@@ -58,11 +65,20 @@ export default {
       headers: { "Content-Type": "application/json", "x-api-key": env.GRID_API_KEY },
       body,
     });
-    const out = new Response(res.body, {
+    // GRID rate-limits per key (20-40 requests/min by default), so cache by how often
+    // the data can change. GraphQL errors arrive as HTTP 200, so never cache those.
+    const text = await res.text();
+    let ttl = 0;
+    if (res.ok) {
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* not JSON: don't cache */ }
+      if (json && !json.errors) ttl = ttlFor(body, json);
+    }
+    const out = new Response(text, {
       status: res.status,
-      headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${CACHE_SECONDS}` },
+      headers: { "Content-Type": "application/json", "Cache-Control": ttl ? `public, max-age=${ttl}` : "no-store" },
     });
-    if (res.ok) ctx.waitUntil(cache.put(key, out.clone()));
+    if (ttl) ctx.waitUntil(cache.put(key, out.clone()));
     Object.entries(headers).forEach(([k, v]) => out.headers.set(k, v));
     return out;
   },
