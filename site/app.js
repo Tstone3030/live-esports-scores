@@ -172,6 +172,23 @@ function roundBanner(g) {
   return banner;
 }
 
+function fmtClock(secs) {
+  const sign = secs < 0 ? "-" : "";
+  const s = Math.abs(Math.round(secs));
+  return `${sign}${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// Dota 2 scoreboard: team kills, plus the in-game clock when GRID sends one.
+function dotaBanner(g, index) {
+  const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
+  const secs = g.clock?.currentSeconds;
+  const time = typeof secs === "number" ? ` · ${fmtClock(secs)}` : "";
+  banner.append(el("span", "round-label", `${g.finished ? "Final" : "Live"} · Game ${index + 1}${time}`));
+  const [a, b] = g.teams ?? [];
+  if (a && b) banner.append(el("span", "round-score", `${a.name} ${a.kills ?? a.score ?? 0} – ${b.kills ?? b.score ?? 0} ${b.name}`));
+  return banner;
+}
+
 function renderDetail(st) {
   const { game, view } = selected;
   const wrap = el("section", "detail");
@@ -204,7 +221,9 @@ function renderDetail(st) {
     if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
   });
   wrap.append(tabs);
-  if (game === "cs2" && view !== "total" && st.games?.[view]) wrap.append(roundBanner(st.games[view]));
+  if (view !== "total" && st.games?.[view]) {
+    wrap.append(game === "cs2" ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
+  }
 
   const teams = view === "total" ? st.teams : st.games?.[view]?.teams;
   const grid = el("div", "team-tables");

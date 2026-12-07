@@ -83,6 +83,7 @@ window.QUERIES = {
           started
           finished
           map { name }
+          clock { currentSeconds }
           segments { id type sequenceNumber started finished teams { id name won } }
           teams {
             id
@@ -90,6 +91,7 @@ window.QUERIES = {
             score
             won
             side
+            kills
             players {
               id
               name
