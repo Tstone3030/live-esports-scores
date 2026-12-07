@@ -83,6 +83,7 @@ window.QUERIES = {
           started
           finished
           map { name }
+          segments { id type sequenceNumber started finished teams { id name won } }
           teams {
             id
             name

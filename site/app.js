@@ -155,6 +155,23 @@ function teamTable(game, view, players) {
   );
 }
 
+// CS2 round tracker. Rounds are the game's "segments"; wins are counted from finished
+// segments, falling back to the team scores when GRID sends no segments.
+function roundBanner(g) {
+  const segs = g.segments ?? [];
+  const rounds = segs.some((s) => /round/i.test(s.type ?? "")) ? segs.filter((s) => /round/i.test(s.type ?? "")) : segs;
+  const done = rounds.filter((s) => s.finished);
+  const wins = (g.teams ?? []).map((t) =>
+    rounds.length ? done.filter((s) => (s.teams ?? []).find((x) => x.id === t.id)?.won).length : t.score ?? 0
+  );
+  const played = rounds.length ? done.length : wins.reduce((a, b) => a + b, 0);
+  const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
+  banner.append(el("span", "round-label", g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`));
+  const [a, b] = g.teams ?? [];
+  if (a && b) banner.append(el("span", "round-score", `${a.name} ${wins[0]} – ${wins[1]} ${b.name}`));
+  return banner;
+}
+
 function renderDetail(st) {
   const { game, view } = selected;
   const wrap = el("section", "detail");
@@ -187,6 +204,7 @@ function renderDetail(st) {
     if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
   });
   wrap.append(tabs);
+  if (game === "cs2" && view !== "total" && st.games?.[view]) wrap.append(roundBanner(st.games[view]));
 
   const teams = view === "total" ? st.teams : st.games?.[view]?.teams;
   const grid = el("div", "team-tables");
