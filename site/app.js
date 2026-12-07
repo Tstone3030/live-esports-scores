@@ -67,6 +67,28 @@ function card(series, state) {
   return c;
 }
 
+const finishedStates = new Map(); // finished series never change; fetch once
+
+function statusOf(series, state, now) {
+  if (state?.finished) return "final";
+  if (state?.started) return "live";
+  return new Date(series.startTimeScheduled).getTime() <= now ? "live?" : "upcoming";
+}
+
+async function stateFor(series, now) {
+  if (finishedStates.has(series.id)) return finishedStates.get(series.id);
+  // Don't query series that start more than 15 minutes from now; they have no state yet.
+  if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return null;
+  try {
+    const d = await gql("/series-state", Q.seriesState, { id: series.id });
+    const st = d.seriesState;
+    if (st?.finished) finishedStates.set(series.id, st);
+    return st;
+  } catch {
+    return null;
+  }
+}
+
 async function refresh() {
   const list = $("#list");
   try {
@@ -76,16 +98,22 @@ async function refresh() {
       return;
     }
     const now = Date.now();
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
     const data = await gql("/central-data", Q.seriesList, {
       titleId: ids[active],
-      from: new Date(now - 12 * 3600e3).toISOString(),
+      from: midnight.toISOString(),
       to: new Date(now + 24 * 3600e3).toISOString(),
     });
     const series = data.allSeries.edges.map((e) => e.node);
-    const states = await Promise.all(
-      series.map((s) => gql("/series-state", Q.seriesState, { id: s.id }).then((d) => d.seriesState).catch(() => null))
-    );
-    list.replaceChildren(...(series.length ? series.map((s, i) => card(s, states[i])) : [el("p", "empty", "No series right now.")]));
+    const states = await Promise.all(series.map((s) => stateFor(s, now)));
+    const order = { live: 0, "live?": 0, upcoming: 1, final: 2 };
+    const rows = series
+      .map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }))
+      .sort((a, b) => order[a.k] - order[b.k] || (a.k === "final"
+        ? new Date(b.s.startTimeScheduled) - new Date(a.s.startTimeScheduled)
+        : new Date(a.s.startTimeScheduled) - new Date(b.s.startTimeScheduled)));
+    list.replaceChildren(...(rows.length ? rows.map((r) => card(r.s, r.st)) : [el("p", "empty", "No series today.")]));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     list.replaceChildren(el("p", "error", "Couldn't load scores: " + err.message));
