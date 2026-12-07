@@ -11,6 +11,7 @@ window.QUERIES = {
       allSeries(
         filter: {
           titleIds: { in: [$titleId] }
+          types: [ESPORTS]
           startTimeScheduled: { gte: $from, lte: $to }
         }
         orderBy: StartTimeScheduled
@@ -19,6 +20,7 @@ window.QUERIES = {
       ) {
         edges { node {
           id
+          type
           startTimeScheduled
           title { nameShortened }
           tournament { nameShortened }

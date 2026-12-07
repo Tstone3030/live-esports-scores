@@ -254,7 +254,8 @@ async function refresh() {
       from: midnight.toISOString(),
       to: new Date(now + 24 * 3600e3).toISOString(),
     });
-    const series = data.allSeries.edges.map((e) => e.node);
+    // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
+    const series = data.allSeries.edges.map((e) => e.node).filter((s) => s.type !== "LOOPFEED");
     const budget = { left: MAX_FETCHES_PER_REFRESH };
     const stateById = new Map();
     const mostRecentFirst = [...series].sort((a, b) => new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
