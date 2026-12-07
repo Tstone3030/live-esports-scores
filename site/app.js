@@ -39,16 +39,41 @@ async function resolveTitles() {
   return titleIds;
 }
 
+// Team logos come from Central Data (series.teams[].baseInfo.logoUrl); Series State teams
+// are matched to them by GRID team id, falling back to name.
+function logoFor(series, team) {
+  const info = (series?.teams ?? [])
+    .map((t) => t.baseInfo)
+    .find((b) => b && ((team.id && b.id === team.id) || b.name === team.name));
+  const url = info?.logoUrl;
+  return typeof url === "string" && url.startsWith("https://") ? url : null;
+}
+
+function teamLabel(series, team, tag = "span") {
+  const wrap = el(tag, "name");
+  const url = logoFor(series, team);
+  if (url) {
+    const img = el("img", "logo");
+    img.src = url;
+    img.alt = "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => img.remove());
+    wrap.append(img);
+  }
+  wrap.append(document.createTextNode(team.name ?? "TBD"));
+  return wrap;
+}
+
 function card(series, state, onOpen) {
   const c = el("article", "card");
   c.append(el("div", "meta", [series.tournament?.nameShortened, series.format?.nameShortened].filter(Boolean).join(" · ")));
 
   const teams = state?.teams?.length
     ? state.teams
-    : (series.teams ?? []).map((t) => ({ name: t.baseInfo?.name, score: "–" }));
+    : (series.teams ?? []).map((t) => ({ id: t.baseInfo?.id, name: t.baseInfo?.name, score: "–" }));
   teams.forEach((t) => {
     const row = el("div", "team" + (t.won ? " won" : ""));
-    row.append(el("span", "name", t.name ?? "TBD"), el("span", "score", String(t.score ?? "–")));
+    row.append(teamLabel(series, t), el("span", "score", String(t.score ?? "–")));
     c.append(row);
   });
 
@@ -87,14 +112,17 @@ const detailCache = new Map(); // finished series are fetched once
 
 const fmt = (v) => (v == null ? "–" : String(v));
 
+const TEXT_COLS = new Set(["Player", "Hero", "Status"]);
+
 function table(headers, rows) {
   const t = el("table", "stats");
+  const cls = headers.map((h) => (TEXT_COLS.has(h) ? "txt" : "num"));
   const head = el("tr");
-  headers.forEach((h, i) => head.append(el("th", i ? "num" : "", h)));
+  headers.forEach((h, i) => head.append(el("th", cls[i], h)));
   t.append(head);
   rows.forEach((r) => {
     const tr = el("tr");
-    r.forEach((c, i) => tr.append(el("td", i ? "num" : "", fmt(c))));
+    r.forEach((c, i) => tr.append(el("td", cls[i], fmt(c))));
     t.append(tr);
   });
   return t;
@@ -138,7 +166,7 @@ function renderDetail(st) {
   const head = el("div", "detail-head");
   (st.teams ?? []).forEach((t) => {
     const row = el("div", "team" + (t.won ? " won" : ""));
-    row.append(el("span", "name", t.name ?? "TBD"), el("span", "score", fmt(t.score)));
+    row.append(teamLabel(selected.series, t), el("span", "score", fmt(t.score)));
     head.append(row);
   });
   const label = st.finished ? "Final" : st.started ? "Live" : "Scheduled";
@@ -164,7 +192,9 @@ function renderDetail(st) {
   const grid = el("div", "team-tables");
   (teams ?? []).forEach((t) => {
     const box = el("div", "team-box");
-    box.append(el("h3", "", t.name ?? "TBD"), teamTable(game, view, t.players));
+    const h = el("h3");
+    h.append(teamLabel(selected.series, t));
+    box.append(h, teamTable(game, view, t.players));
     grid.append(box);
   });
   wrap.append(grid);

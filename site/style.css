@@ -37,4 +37,8 @@ pre { overflow:auto; background:var(--card); padding:12px; border-radius:8px; }
 table.stats { width:100%; border-collapse:collapse; font-size:.85rem; }
 table.stats th, table.stats td { padding:4px 8px; text-align:left; white-space:nowrap; }
 table.stats th { color:var(--muted); font-weight:600; border-bottom:1px solid var(--muted); }
-table.stats .num { text-align:right; }
+table.stats .num { text-align:right; font-variant-numeric:tabular-nums; width:1%; }
+table.stats .txt { text-align:left; }
+.name { display:inline-flex; align-items:center; gap:8px; }
+.logo { width:22px; height:22px; object-fit:contain; flex:none; }
+.team-box h3 .logo { width:26px; height:26px; }

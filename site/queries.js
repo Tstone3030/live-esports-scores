@@ -25,7 +25,7 @@ window.QUERIES = {
           title { nameShortened }
           tournament { nameShortened }
           format { nameShortened }
-          teams { baseInfo { name nameShortened } }
+          teams { baseInfo { id name nameShortened logoUrl } }
         } }
       }
     }`,
