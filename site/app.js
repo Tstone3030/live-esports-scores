@@ -132,6 +132,30 @@ function table(headers, rows) {
 // CS2 kills with headshots in parentheses, e.g. 42(12).
 const kHs = (p) => (p.kills == null ? null : p.headshots == null ? p.kills : `${p.kills}(${p.headshots})`);
 
+// CS2 round segments of a game (all segments when none are typed as rounds).
+function roundsOf(g) {
+  const segs = g.segments ?? [];
+  return segs.some((s) => /round/i.test(s.type ?? "")) ? segs.filter((s) => /round/i.test(s.type ?? "")) : segs;
+}
+
+// First bloods (rounds where the player's firstKill is true) and AWP kills, summed over games.
+function cs2Extras(games) {
+  const out = new Map();
+  const slot = (id) => out.get(id) ?? out.set(id, { fb: 0, awp: 0 }).get(id);
+  for (const g of games) {
+    for (const r of roundsOf(g)) {
+      for (const t of r.teams ?? []) for (const p of t.players ?? []) if (p.firstKill) slot(p.id).fb++;
+    }
+    for (const t of g.teams ?? []) {
+      for (const p of t.players ?? []) {
+        const n = (p.weaponKills ?? []).filter((w) => /awp/i.test(w.weaponName ?? "")).reduce((a, w) => a + (w.count ?? 0), 0);
+        if (n) slot(p.id).awp += n;
+      }
+    }
+  }
+  return out;
+}
+
 function healthText(p) {
   if (p.alive == null) return null;
   if (!p.alive) return "Dead";
@@ -174,19 +198,19 @@ function teamTable(game, view, players) {
   const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
   if (view === "combo") {
     return game === "cs2"
-      ? table(["Player", "K(HS)", "D", "A", "DMG"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt]))
+      ? table(["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]))
       : table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
   }
   if (view === "total") {
     if (game === "cs2") {
-      return table(["Player", "K(HS)", "D", "A"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven]));
+      return table(["Player", "K(HS)", "D", "A", "FB", "AWP"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.fb, p.awp]));
     }
     return table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
   }
   if (game === "cs2") {
     return table(
-      ["Player", "K(HS)", "D", "A", "DMG", "Money", "Status"],
-      sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.money, healthText(p)])
+      ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP", "Money", "Status"],
+      sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, healthText(p)])
     );
   }
   return table(
@@ -198,8 +222,7 @@ function teamTable(game, view, players) {
 // CS2 round tracker. Rounds are the game's "segments"; wins are counted from finished
 // segments, falling back to the team scores when GRID sends no segments.
 function roundBanner(g) {
-  const segs = g.segments ?? [];
-  const rounds = segs.some((s) => /round/i.test(s.type ?? "")) ? segs.filter((s) => /round/i.test(s.type ?? "")) : segs;
+  const rounds = roundsOf(g);
   const done = rounds.filter((s) => s.finished);
   const wins = (g.teams ?? []).map((t) =>
     rounds.length ? done.filter((s) => (s.teams ?? []).find((x) => x.id === t.id)?.won).length : t.score ?? 0
@@ -297,7 +320,12 @@ function renderDetail(st) {
     wrap.append(game === "cs2" ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
   }
 
-  const teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
+  let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
+  if (game === "cs2") {
+    const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
+    const ex = cs2Extras(src);
+    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
+  }
   const grid = el("div", "team-tables");
   (teams ?? []).forEach((t) => {
     const box = el("div", "team-box");

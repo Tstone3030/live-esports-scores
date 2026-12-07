@@ -84,7 +84,7 @@ window.QUERIES = {
           finished
           map { name }
           clock { currentSeconds ticking ticksBackwards }
-          segments { id type sequenceNumber started finished startedAt teams { id name won } }
+          segments { id type sequenceNumber started finished startedAt teams { id name won players { id firstKill } } }
           teams {
             id
             name
@@ -107,6 +107,7 @@ window.QUERIES = {
                 currentArmor
                 damageDealt
                 headshots
+                weaponKills { weaponName count }
               }
               ... on GamePlayerStateDota {
                 alive
