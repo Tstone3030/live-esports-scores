@@ -49,6 +49,72 @@ window.QUERIES = {
       }
     }`,
 
+  // Series State with per-player stats: series totals (teams[].players) and per-game
+  // stats (games[].teams[].players). Title-specific fields use inline fragments;
+  // type names and fields are from GRID's Series State schema docs.
+  seriesDetail: `
+    query SeriesDetail($id: ID!) {
+      seriesState(id: $id) {
+        id
+        valid
+        started
+        finished
+        updatedAt
+        format
+        teams {
+          id
+          name
+          score
+          won
+          players {
+            id
+            name
+            kills
+            deaths
+            killAssistsGiven
+            firstKill
+            ... on SeriesPlayerStateCs2 { headshots }
+          }
+        }
+        games {
+          id
+          started
+          finished
+          map { name }
+          teams {
+            id
+            name
+            score
+            won
+            side
+            players {
+              id
+              name
+              kills
+              deaths
+              killAssistsGiven
+              money
+              netWorth
+              character { name }
+              ... on GamePlayerStateCs2 {
+                alive
+                currentHealth
+                currentArmor
+                damageDealt
+                headshots
+              }
+              ... on GamePlayerStateDota {
+                alive
+                currentHealth
+                maxHealth
+                experiencePoints
+              }
+            }
+          }
+        }
+      }
+    }`,
+
   introspection: `
     query { __schema { queryType { fields { name args { name type { name kind ofType { name } } } } } } }`,
 };

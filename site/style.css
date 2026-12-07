@@ -22,3 +22,19 @@ a { color:var(--accent); }
 .explorer { display:block; }
 .explorer textarea, .explorer select { width:100%; margin-bottom:8px; font-family:monospace; }
 pre { overflow:auto; background:var(--card); padding:12px; border-radius:8px; }
+.card.clickable { cursor:pointer; outline:1px solid transparent; }
+.card.clickable:hover, .card.clickable:focus-visible { outline-color:var(--accent); }
+.hint { margin-top:8px; font-size:.8rem; color:var(--accent); }
+.detail { grid-column:1/-1; }
+.back { background:none; border:none; color:var(--accent); cursor:pointer; padding:4px 0; font-size:.95rem; }
+.detail-head { background:var(--card); border-radius:10px; padding:14px; margin:8px 0; max-width:420px; }
+.tabs { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.tabs button { background:var(--card); color:var(--fg); border:1px solid var(--muted); padding:5px 12px; border-radius:999px; cursor:pointer; }
+.tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.team-tables { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px; }
+.team-box { background:var(--card); border-radius:10px; padding:12px; overflow-x:auto; }
+.team-box h3 { margin:0 0 8px; font-size:1rem; }
+table.stats { width:100%; border-collapse:collapse; font-size:.85rem; }
+table.stats th, table.stats td { padding:4px 8px; text-align:left; white-space:nowrap; }
+table.stats th { color:var(--muted); font-weight:600; border-bottom:1px solid var(--muted); }
+table.stats .num { text-align:right; }

@@ -39,7 +39,7 @@ async function resolveTitles() {
   return titleIds;
 }
 
-function card(series, state) {
+function card(series, state, onOpen) {
   const c = el("article", "card");
   c.append(el("div", "meta", [series.tournament?.nameShortened, series.format?.nameShortened].filter(Boolean).join(" · ")));
 
@@ -64,7 +64,141 @@ function card(series, state) {
     const where = g.map?.name ? ` (${g.map.name})` : "";
     c.append(el("div", "game", `Game ${i + 1}${where}: ${line}${g.finished ? "" : " • in progress"}`));
   });
+
+  if (onOpen && (state?.started || state?.finished)) {
+    c.classList.add("clickable");
+    c.tabIndex = 0;
+    c.setAttribute("role", "button");
+    c.append(el("div", "hint", "View player stats →"));
+    c.addEventListener("click", () => onOpen(series));
+    c.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onOpen(series);
+      }
+    });
+  }
   return c;
+}
+
+// ---- Match detail: players and stats ----
+let selected = null; // { series, game, view }  view: "total" or a game index
+const detailCache = new Map(); // finished series are fetched once
+
+const fmt = (v) => (v == null ? "–" : String(v));
+
+function table(headers, rows) {
+  const t = el("table", "stats");
+  const head = el("tr");
+  headers.forEach((h, i) => head.append(el("th", i ? "num" : "", h)));
+  t.append(head);
+  rows.forEach((r) => {
+    const tr = el("tr");
+    r.forEach((c, i) => tr.append(el("td", i ? "num" : "", fmt(c))));
+    t.append(tr);
+  });
+  return t;
+}
+
+function healthText(p) {
+  if (p.alive == null) return null;
+  if (!p.alive) return "Dead";
+  if (p.currentHealth == null) return "Alive";
+  return p.maxHealth ? `${p.currentHealth}/${p.maxHealth} HP` : `${p.currentHealth} HP`;
+}
+
+function teamTable(game, view, players) {
+  const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  if (view === "total") {
+    if (game === "cs2") {
+      return table(["Player", "K", "D", "A", "HS"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.headshots]));
+    }
+    return table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
+  }
+  if (game === "cs2") {
+    return table(
+      ["Player", "K", "D", "A", "DMG", "HS", "Money", "Status"],
+      sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.headshots, p.money, healthText(p)])
+    );
+  }
+  return table(
+    ["Player", "Hero", "K", "D", "A", "Net worth", "XP", "Status"],
+    sorted.map((p) => [p.name, p.character?.name, p.kills, p.deaths, p.killAssistsGiven, p.netWorth, p.experiencePoints, healthText(p)])
+  );
+}
+
+function renderDetail(st) {
+  const { game, view } = selected;
+  const wrap = el("section", "detail");
+
+  const back = el("button", "back", "← Back to matches");
+  back.addEventListener("click", closeDetail);
+  wrap.append(back);
+
+  const head = el("div", "detail-head");
+  (st.teams ?? []).forEach((t) => {
+    const row = el("div", "team" + (t.won ? " won" : ""));
+    row.append(el("span", "name", t.name ?? "TBD"), el("span", "score", fmt(t.score)));
+    head.append(row);
+  });
+  const label = st.finished ? "Final" : st.started ? "Live" : "Scheduled";
+  head.append(el("div", "status " + label.toLowerCase(), `${label}${st.format ? " · " + st.format : ""}`));
+  wrap.append(head);
+
+  const tabs = el("div", "tabs");
+  const addTab = (key, text) => {
+    const b = el("button", key === view ? "on" : "", text);
+    b.addEventListener("click", () => {
+      selected.view = key;
+      refreshDetail();
+    });
+    tabs.append(b);
+  };
+  addTab("total", "Series total");
+  (st.games ?? []).forEach((g, i) => {
+    if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
+  });
+  wrap.append(tabs);
+
+  const teams = view === "total" ? st.teams : st.games?.[view]?.teams;
+  const grid = el("div", "team-tables");
+  (teams ?? []).forEach((t) => {
+    const box = el("div", "team-box");
+    box.append(el("h3", "", t.name ?? "TBD"), teamTable(game, view, t.players));
+    grid.append(box);
+  });
+  wrap.append(grid);
+  if (st.updatedAt) wrap.append(el("div", "status", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString()));
+  return wrap;
+}
+
+async function refreshDetail() {
+  const list = $("#list");
+  try {
+    let st = detailCache.get(selected.series.id);
+    if (!st) {
+      const d = await gql("/series-state", Q.seriesDetail, { id: selected.series.id });
+      st = d.seriesState;
+      if (st?.finished) detailCache.set(selected.series.id, st);
+    }
+    if (!st) throw new Error("No stats available for this match yet");
+    list.replaceChildren(renderDetail(st));
+    $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    const back = el("button", "back", "← Back to matches");
+    back.addEventListener("click", closeDetail);
+    list.replaceChildren(back, el("p", "error", "Couldn't load player stats: " + err.message));
+  }
+}
+
+function openDetail(series) {
+  selected = { series, game: active, view: "total" };
+  refresh();
+}
+
+function closeDetail() {
+  selected = null;
+  start();
 }
 
 const finishedStates = new Map(); // finished series never change; fetch once
@@ -90,6 +224,7 @@ async function stateFor(series, now) {
 }
 
 async function refresh() {
+  if (selected) return refreshDetail();
   const list = $("#list");
   try {
     const ids = await resolveTitles();
@@ -113,7 +248,7 @@ async function refresh() {
       .sort((a, b) => order[a.k] - order[b.k] || (a.k === "final"
         ? new Date(b.s.startTimeScheduled) - new Date(a.s.startTimeScheduled)
         : new Date(a.s.startTimeScheduled) - new Date(b.s.startTimeScheduled)));
-    list.replaceChildren(...(rows.length ? rows.map((r) => card(r.s, r.st)) : [el("p", "empty", "No series today.")]));
+    list.replaceChildren(...(rows.length ? rows.map((r) => card(r.s, r.st, openDetail)) : [el("p", "empty", "No series today.")]));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     list.replaceChildren(el("p", "error", "Couldn't load scores: " + err.message));
@@ -129,6 +264,7 @@ function start() {
 document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
     active = b.dataset.game;
+    selected = null;
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
     start();
   })
