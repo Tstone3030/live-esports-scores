@@ -379,7 +379,7 @@ async function refresh() {
 function start() {
   clearInterval(timer);
   refresh();
-  timer = setInterval(refresh, selected ? DETAIL_POLL_MS : POLL_MS);
+  timer = setInterval(() => { if (!document.hidden) refresh(); }, selected ? DETAIL_POLL_MS : POLL_MS);
 }
 
 document.querySelectorAll("nav button").forEach((b) =>
@@ -391,3 +391,6 @@ document.querySelectorAll("nav button").forEach((b) =>
   })
 );
 start();
+
+// Background tabs make no requests; catch up as soon as the tab is visible again.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
