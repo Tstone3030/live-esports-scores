@@ -1,4 +1,5 @@
 const { WORKER_URL, POLL_MS } = window.CONFIG;
+const DETAIL_POLL_MS = window.CONFIG.DETAIL_POLL_MS ?? 10000;
 const Q = window.QUERIES;
 const GAMES = {
   dota2: /\bdota\s?2\b|defense of the ancients 2/i,
@@ -166,10 +167,42 @@ function roundBanner(g) {
   );
   const played = rounds.length ? done.length : wins.reduce((a, b) => a + b, 0);
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
-  banner.append(el("span", "round-label", g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`));
+  // Round timer: GRID's game clock when present, else time since the current round started.
+  const open = rounds.find((s) => s.started && !s.finished && s.startedAt);
+  const fallback = open ? { currentSeconds: (Date.now() - Date.parse(open.startedAt)) / 1000, ticking: true } : null;
+  banner.append(labelWithClock(g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`, g.finished ? null : g.clock ?? fallback));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${wins[0]} – ${wins[1]} ${b.name}`));
   return banner;
+}
+
+// Timers tick locally each second between polls. base = seconds at creation, dir = +1/-1/0.
+function fmtAge(v) {
+  const s = Math.max(0, Math.round(v));
+  return s < 90 ? `${s}s ago` : `${Math.floor(s / 60)}m ${s % 60}s ago`;
+}
+
+function renderTick(s) {
+  const v = Number(s.dataset.base) + (Number(s.dataset.dir) * (Date.now() - Number(s.dataset.t0))) / 1000;
+  s.textContent = s.dataset.kind === "age" ? fmtAge(v) : fmtClock(v);
+}
+
+function tickSpan(base, dir, kind) {
+  const s = el("span", "tick");
+  Object.assign(s.dataset, { base: String(base), dir: String(dir), kind, t0: String(Date.now()) });
+  renderTick(s);
+  return s;
+}
+
+setInterval(() => document.querySelectorAll(".tick").forEach(renderTick), 1000);
+
+function labelWithClock(text, clock) {
+  const label = el("span", "round-label", text);
+  if (clock && typeof clock.currentSeconds === "number") {
+    const dir = clock.ticking ? (clock.ticksBackwards ? -1 : 1) : 0;
+    label.append(document.createTextNode(" · "), tickSpan(clock.currentSeconds, dir, "clock"));
+  }
+  return label;
 }
 
 function fmtClock(secs) {
@@ -181,9 +214,7 @@ function fmtClock(secs) {
 // Dota 2 scoreboard: team kills, plus the in-game clock when GRID sends one.
 function dotaBanner(g, index) {
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
-  const secs = g.clock?.currentSeconds;
-  const time = typeof secs === "number" ? ` · ${fmtClock(secs)}` : "";
-  banner.append(el("span", "round-label", `${g.finished ? "Final" : "Live"} · Game ${index + 1}${time}`));
+  banner.append(labelWithClock(`${g.finished ? "Final" : "Live"} · Game ${index + 1}`, g.finished ? null : g.clock));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${a.kills ?? a.score ?? 0} – ${b.kills ?? b.score ?? 0} ${b.name}`));
   return banner;
@@ -235,7 +266,11 @@ function renderDetail(st) {
     grid.append(box);
   });
   wrap.append(grid);
-  if (st.updatedAt) wrap.append(el("div", "status", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString()));
+  if (st.updatedAt) {
+    const foot = el("div", "status", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
+    if (!st.finished) foot.append(document.createTextNode(" · "), tickSpan((Date.now() - Date.parse(st.updatedAt)) / 1000, 1, "age"));
+    wrap.append(foot);
+  }
   return wrap;
 }
 
@@ -260,7 +295,7 @@ async function refreshDetail() {
 
 function openDetail(series) {
   selected = { series, game: active, view: "total" };
-  refresh();
+  start();
 }
 
 function closeDetail() {
@@ -344,7 +379,7 @@ async function refresh() {
 function start() {
   clearInterval(timer);
   refresh();
-  timer = setInterval(refresh, POLL_MS);
+  timer = setInterval(refresh, selected ? DETAIL_POLL_MS : POLL_MS);
 }
 
 document.querySelectorAll("nav button").forEach((b) =>

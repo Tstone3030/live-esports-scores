@@ -15,7 +15,8 @@ function ttlFor(body, json) {
   if (/query\s+Titles\b/.test(body)) return 3600; // title list barely changes
   if (json.data?.seriesState?.finished) return 3600; // finished series never change
   if (/query\s+SeriesList\b/.test(body)) return 60; // schedule
-  return 30; // live series state / detail
+  if (/query\s+SeriesDetail\b/.test(body)) return 10; // open match view
+  return 30; // live series state (list cards)
 }
 
 function cors(env, request) {
