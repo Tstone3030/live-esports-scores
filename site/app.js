@@ -9,15 +9,34 @@ let active = "dota2";
 let timer;
 let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central Data
 
-async function gql(path, query, variables = {}) {
-  const res = await fetch(WORKER_URL + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json) throw new Error(`${path} ${res.status}`);
-  if (json.errors) throw new Error(json.errors.map((e) => e.message).join("; "));
+async function gql(path, query, variables = {}, attempt = 0) {
+  let res, json;
+  try {
+    res = await fetch(WORKER_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    json = await res.json().catch(() => null);
+  } catch (err) {
+    // Network blip: retry once.
+    if (attempt < 1) { await new Promise((r) => setTimeout(r, 1000)); return gql(path, query, variables, attempt + 1); }
+    throw err;
+  }
+  if (!res.ok || !json) {
+    // Rate limit or upstream hiccup: retry once after a short pause.
+    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
+      await new Promise((r) => setTimeout(r, 1500));
+      return gql(path, query, variables, attempt + 1);
+    }
+    throw new Error(`${path} ${res.status}`);
+  }
+  if (json.errors) {
+    // GRID can return usable data alongside errors (e.g. a field not ready for a game that
+    // is just starting). Use the data when there is some; only fail when there is none.
+    console.warn("GraphQL errors", json.errors);
+    if (!json.data) throw new Error(json.errors.map((e) => e.message).join("; "));
+  }
   return json.data;
 }
 
@@ -110,6 +129,7 @@ function card(series, state, onOpen) {
 // ---- Match detail: players and stats ----
 let selected = null; // { series, game, view }  view: "total" or a game index
 const detailCache = new Map(); // finished series are fetched once
+const lastDetail = new Map(); // last good state per series, shown if a refresh fails
 
 const fmt = (v) => (v == null ? "–" : String(v));
 
@@ -353,9 +373,18 @@ async function refreshDetail() {
       if (st?.finished) detailCache.set(selected.series.id, st);
     }
     if (!st) throw new Error("No stats available for this match yet");
+    lastDetail.set(selected.series.id, { st, at: new Date() });
     list.replaceChildren(renderDetail(st));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
+    const prev = lastDetail.get(selected.series.id);
+    if (prev) {
+      // Keep showing the last good stats instead of an error; the next poll retries.
+      const view = renderDetail(prev.st);
+      view.prepend(el("p", "error", `Reconnecting… showing stats from ${prev.at.toLocaleTimeString()}`));
+      list.replaceChildren(view);
+      return;
+    }
     const back = el("button", "back", "← Back to matches");
     back.addEventListener("click", closeDetail);
     list.replaceChildren(back, el("p", "error", "Couldn't load player stats: " + err.message));
@@ -373,6 +402,7 @@ function closeDetail() {
 }
 
 const finishedStates = new Map(); // finished series never change; fetch once
+const lastStates = new Map(); // last known state per series, used when a fetch fails
 
 function statusOf(series, state, now) {
   if (state?.finished) return "final";
@@ -396,15 +426,18 @@ async function stateFor(series, now, budget) {
   if (finishedStates.has(series.id)) return finishedStates.get(series.id);
   // Don't query series that start more than 15 minutes from now; they have no state yet.
   if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return null;
-  if (budget.left <= 0) return null;
+  if (budget.left <= 0) return lastStates.get(series.id) ?? null;
   budget.left--;
   try {
     const d = await gql("/series-state", Q.seriesState, { id: series.id });
     const st = d.seriesState;
     if (st?.finished) finishedStates.set(series.id, st);
+    // A missing state mid-match (e.g. between maps) must not make a live match vanish.
+    if (!st) return lastStates.get(series.id) ?? null;
+    lastStates.set(series.id, st);
     return st;
   } catch {
-    return null;
+    return lastStates.get(series.id) ?? null;
   }
 }
 
@@ -429,7 +462,8 @@ async function refresh() {
     const series = data.allSeries.edges.map((e) => e.node).filter((s) => s.type !== "LOOPFEED");
     const budget = { left: MAX_FETCHES_PER_REFRESH };
     const stateById = new Map();
-    const mostRecentFirst = [...series].sort((a, b) => new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
+    const wasLive = (s) => (lastStates.get(s.id)?.started && !lastStates.get(s.id)?.finished ? 1 : 0);
+    const mostRecentFirst = [...series].sort((a, b) => wasLive(b) - wasLive(a) || new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
     await mapLimit(mostRecentFirst, CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
     const states = series.map((s) => stateById.get(s.id) ?? null);
     const order = { live: 0, "live?": 1, upcoming: 1, final: 2 };
@@ -441,7 +475,9 @@ async function refresh() {
     list.replaceChildren(...(rows.length ? rows.map((r) => card(r.s, r.st, openDetail)) : [el("p", "empty", "No series today.")]));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
-    list.replaceChildren(el("p", "error", "Couldn't load scores: " + err.message));
+    // Keep the cards already on screen; the next poll retries.
+    if (list.querySelector(".card")) $("#updated").textContent = "Update failed, retrying… (last good data shown)";
+    else list.replaceChildren(el("p", "error", "Couldn't load scores: " + err.message));
   }
 }
 
