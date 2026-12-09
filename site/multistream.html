@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-Stream</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="ms">
+  <nav class="topnav" aria-label="Site">
+    <a href="index.html">Esports Scores</a>
+    <a href="multistream.html" class="on" aria-current="page">Multi-Stream</a>
+  </nav>
+  <header class="ms-head">
+    <h1>Multi-Stream</h1>
+    <form id="add-form" class="ms-add" autocomplete="off">
+      <input id="add-input" type="text" placeholder="Paste a Twitch, Kick or YouTube link" aria-label="Stream link or channel" required>
+      <button type="submit">Add stream</button>
+    </form>
+    <div class="ms-tools">
+      <span class="ms-label">Layout</span>
+      <div id="layouts" class="seg" role="group" aria-label="Layout">
+        <button type="button" data-layout="grid">Grid</button>
+        <button type="button" data-layout="focus">Focus</button>
+        <button type="button" data-layout="stack">Stack</button>
+      </div>
+      <button type="button" id="share">Copy share link</button>
+      <button type="button" id="clear">Remove all</button>
+    </div>
+    <p id="msg" class="ms-msg" role="status"></p>
+  </header>
+  <main id="streams" class="streams layout-grid"></main>
+  <footer>
+    Streams play inside each platform's own player and start muted; use a player's volume control to unmute.
+    Some streams don't allow embedding, and then open on the platform instead. Many players at once are heavy on a computer.
+  </footer>
+  <script src="multistream.js"></script>
+</body>
+</html>

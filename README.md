@@ -1,6 +1,6 @@
 # Live Esports Scores
 
-Static site (GitHub Pages) showing live Dota 2 and CS2 scores from GRID.
+Static site (GitHub Pages) showing live Dota 2 and CS2 scores from GRID, plus a Multi-Stream page (`site/multistream.html`) that plays Twitch, Kick and YouTube streams side by side using each platform's own embedded player.
 
 ```
 site/    static frontend, deployed by .github/workflows/pages.yml
