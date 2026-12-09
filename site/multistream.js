@@ -241,7 +241,7 @@ function render() {
     tile.style.gridArea = `${x.r} / ${x.c} / span ${x.rs} / span ${x.cs}`;
     tile.classList.toggle("main", i === 0);
   });
-  const empty = $("#empty") ?? Object.assign(el("p", "ms-empty", "No streams yet. Paste a Twitch, Kick or YouTube link above."), { id: "empty" });
+  const empty = $("#empty") ?? Object.assign(el("p", "ms-empty", "No streams yet. Click “+ Add” on the left and paste a Twitch, Kick or YouTube link."), { id: "empty" });
   if (!streams.length) wrap.append(empty); else empty.remove();
   wrap.classList.toggle("is-empty", !streams.length);
   renderPicker();
@@ -282,23 +282,30 @@ function load() {
   }
 }
 
+// Short messages shown over the streams for a few seconds.
+let toastTimer;
 function say(text, isError) {
-  const m = $("#msg");
-  m.textContent = text ?? "";
-  m.classList.toggle("error", !!isError);
+  const t = $("#toast");
+  t.textContent = text ?? "";
+  t.classList.toggle("error", !!isError);
+  t.classList.toggle("show", !!text);
+  clearTimeout(toastTimer);
+  if (text) toastTimer = setTimeout(() => t.classList.remove("show"), 5000);
 }
 
+// Returns { ok: true, note } or { ok: false, error }; the dialog displays the result.
 function add(raw) {
   const r = parseInput(raw);
-  if (r.error) return say(r.error, true);
-  if (streams.some((s) => keyOf(s) === keyOf(r.stream))) return say("That stream is already on the page.", true);
-  if (streams.length >= MAX_STREAMS) return say(`Up to ${MAX_STREAMS} streams at once.`, true);
+  if (r.error) return { ok: false, error: r.error };
+  if (streams.some((s) => keyOf(s) === keyOf(r.stream))) return { ok: false, error: "That stream is already on the page." };
+  if (streams.length >= MAX_STREAMS) return { ok: false, error: `Up to ${MAX_STREAMS} streams at once.` };
   streams.push(r.stream);
-  say(streams.length > 6 ? "Lots of players at once can slow your computer." : "");
   render();
+  const label = PLATFORM[r.stream.p] + " " + (r.stream.p === "yt" ? "video" : r.stream.p === "ytch" ? "channel" : r.stream.id);
+  return { ok: true, note: `Added ${label}.` + (streams.length > 6 ? " Lots of players at once can slow your computer." : "") };
 }
 
-function remove(k) { streams = streams.filter((s) => keyOf(s) !== k); say(""); render(); }
+function remove(k) { streams = streams.filter((s) => keyOf(s) !== k); render(); }
 
 function move(k, d) {
   const i = streams.findIndex((s) => keyOf(s) === k);
@@ -324,11 +331,28 @@ function reorder(from, to) {
   render();
 }
 
+const dialog = $("#add-dialog");
+function setAddMsg(text, isError) {
+  const m = $("#add-msg");
+  m.textContent = text ?? "";
+  m.classList.toggle("error", !!isError);
+}
+$("#open-add").addEventListener("click", () => {
+  setAddMsg("");
+  $("#add-input").value = "";
+  if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
+  $("#add-input").focus();
+});
+$("#add-done").addEventListener("click", () => dialog.close());
+// Clicking the dimmed area outside the window closes it.
+dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
 $("#add-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = $("#add-input");
-  add(input.value);
-  if (!$("#msg").classList.contains("error")) input.value = "";
+  const r = add(input.value);
+  if (r.ok) { input.value = ""; setAddMsg(r.note + " Paste another, or press Done."); }
+  else setAddMsg(r.error, true);
+  input.focus();
 });
 $("#fill").addEventListener("click", () => {
   const stage = $("#streams");
@@ -339,7 +363,7 @@ $("#clear").addEventListener("click", () => { streams = []; say(""); render(); }
 $("#share").addEventListener("click", async () => {
   if (!streams.length) return say("Add a stream first.", true);
   const link = location.origin + location.pathname + "#" + encode();
-  try { await navigator.clipboard.writeText(link); say("Link copied. Opening it restores these streams and this layout."); }
+  try { await navigator.clipboard.writeText(link); say("Link copied. Opening it restores these streams and this arrangement."); }
   catch { say("Copy this link: " + link); }
 });
 

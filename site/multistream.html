@@ -7,32 +7,40 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="ms">
-  <nav class="topnav" aria-label="Site">
-    <a href="index.html">Esports Scores</a>
-    <a href="multistream.html" class="on" aria-current="page">Multi-Stream</a>
-  </nav>
-  <header class="ms-head">
-    <h1>Multi-Stream</h1>
-    <form id="add-form" class="ms-add" autocomplete="off">
-      <input id="add-input" type="text" placeholder="Paste a Twitch, Kick or YouTube link" aria-label="Stream link or channel" required>
-      <button type="submit">Add stream</button>
-    </form>
-    <div class="ms-tools">
-      <span id="presets-wrap" hidden>
-        <span class="ms-label">Arrangement</span>
-        <span id="presets" class="presets" role="group" aria-label="Arrangement"></span>
-      </span>
-      <button type="button" id="fill">Full screen</button>
-      <button type="button" id="share">Copy share link</button>
-      <button type="button" id="clear">Remove all</button>
+  <aside class="rail" aria-label="Controls">
+    <nav class="rail-nav" aria-label="Site">
+      <a href="index.html" title="Live esports scores">Scores</a>
+      <a href="multistream.html" class="on" aria-current="page" title="Multi-Stream">Streams</a>
+    </nav>
+    <button type="button" id="open-add" class="rail-btn primary" title="Add a stream">+ Add</button>
+    <div id="presets-wrap" class="rail-group" hidden>
+      <span class="rail-label">Layout</span>
+      <span id="presets" class="presets" role="group" aria-label="Arrangement"></span>
     </div>
-    <p id="msg" class="ms-msg" role="status"></p>
-  </header>
+    <div class="rail-group rail-tools">
+      <button type="button" id="fill" class="rail-btn" title="Show only the streams, full screen">Full screen</button>
+      <button type="button" id="share" class="rail-btn" title="Copy a link that restores these streams and layout">Share</button>
+      <button type="button" id="clear" class="rail-btn" title="Remove all streams">Clear</button>
+    </div>
+  </aside>
   <main id="streams" class="streams"></main>
-  <footer>
-    Streams play inside each platform's own player and start muted; use a player's volume control to unmute.
-    Some streams don't allow embedding, and then open on the platform instead. Many players at once are heavy on a computer.
-  </footer>
+  <div id="toast" class="toast" role="status"></div>
+  <dialog id="add-dialog" aria-labelledby="add-title">
+    <form id="add-form" autocomplete="off">
+      <h2 id="add-title">Add a stream</h2>
+      <input id="add-input" type="text" placeholder="Paste a Twitch, Kick or YouTube link" aria-label="Stream link or channel" required>
+      <p id="add-msg" class="add-msg" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="add-done">Done</button>
+        <button type="submit" class="primary">Add stream</button>
+      </div>
+      <p class="hint-text">
+        Twitch: twitch.tv/name · Kick: kick.com/name · YouTube: a live video link, or a youtube.com/channel/UC… link.
+        Streams start muted; use a player's volume control to unmute. Some streams don't allow embedding, and then open on the platform with the ↗ button.
+        Many players at once are heavy on a computer.
+      </p>
+    </form>
+  </dialog>
   <script src="multistream.js"></script>
 </body>
 </html>
