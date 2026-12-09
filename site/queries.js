@@ -23,7 +23,7 @@ window.QUERIES = {
           type
           startTimeScheduled
           title { nameShortened }
-          tournament { name nameShortened }
+          tournament { name nameShortened parent { name nameShortened } }
           format { nameShortened }
           teams { baseInfo { id name nameShortened logoUrl } }
         } }

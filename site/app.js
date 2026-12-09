@@ -147,7 +147,8 @@ function card(series, state, onOpen) {
 
 // Tournament name for display. GRID's full name carries the stage in parentheses, e.g.
 // "Pacific - LCQ (Regional Qualifier: Regional Qualifier)"; its short name is only the stage.
-// So use the full name without the stage, and show Valorant regional events as "VCT <Region>".
+// So Valorant regional events show as "VCT <Region>", and other games use the parent event's
+// short name, falling back to the full name without the stage.
 function tournamentOf(s) {
   const t = s.tournament;
   if (!t) return null;
@@ -159,7 +160,9 @@ function tournamentOf(s) {
       return "VCT " + (r === "emea" ? "EMEA" : r.charAt(0).toUpperCase() + r.slice(1));
     }
   }
-  return base || t.nameShortened || null;
+  // Other games: the parent event's short name (e.g. "EPL Regular Season 8"), since the
+  // tournament's own short name is only the stage.
+  return t.parent?.nameShortened || base || t.nameShortened || null;
 }
 
 // ---- Match list: sections by time, with tournament and team filters ----
