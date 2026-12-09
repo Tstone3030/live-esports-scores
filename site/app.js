@@ -110,35 +110,63 @@ function startLabel(ts, now) {
 
 function card(series, state, onOpen, pending = false) {
   const c = el("article", "card");
-  c.append(el("div", "meta", [tournamentOf(series), series.format?.nameShortened].filter(Boolean).join(" · ")));
+  const finished = !!state?.finished;
+  const live = !finished && !!state?.started;
+  c.classList.add(finished ? "is-final" : live ? "is-live" : "is-scheduled");
+  const games = (state?.games ?? []).filter((g) => g.started);
+  c.style.setProperty("--maps", String(games.length));
+
+  const head = el("div", "meta");
+  head.append(el("span", "meta-t", tournamentOf(series) ?? ""));
+  if (series.format?.nameShortened) head.append(el("span", "chip fmt", series.format.nameShortened));
+  c.append(head);
+
+  // Column labels for the per-map scores (M1, M2, ...), aligned with the team rows below.
+  if (games.length) {
+    const cols = el("div", "team cols");
+    cols.append(el("span", "name"));
+    games.forEach((g, i) => {
+      const m = el("span", "mscore", `M${i + 1}`);
+      if (g.map?.name && !/defense of the ancients|dota/i.test(g.map.name)) m.title = g.map.name;
+      cols.append(m);
+    });
+    cols.append(el("span", "score"));
+    c.append(cols);
+  }
 
   const teams = state?.teams?.length
     ? state.teams
     : (series.teams ?? []).map((t) => ({ id: t.baseInfo?.id, name: t.baseInfo?.name, score: "–" }));
   teams.forEach((t) => {
     const row = el("div", "team" + (t.won ? " won" : ""));
-    row.append(teamLabel(series, t), el("span", "score", String(t.score ?? "–")));
+    row.append(teamLabel(series, t));
+    games.forEach((g) => {
+      const gt = (g.teams ?? []).find((x) => (t.id && x.id === t.id) || x.name === t.name);
+      const cell = el("span", "mscore" + (gt?.won ? " w" : "") + (g.finished ? "" : " live"), String(gt?.score ?? "–"));
+      row.append(cell);
+    });
+    row.append(el("span", "score", String(t.score ?? "–")));
     c.append(row);
   });
 
+  const foot = el("div", "card-foot");
   let status = "Scheduled";
-  if (state?.finished) status = "Final";
-  else if (state?.started) status = "Live";
-  const s = el("div", "status " + status.toLowerCase(), status);
+  if (finished) status = "Final";
+  else if (live) status = "Live";
+  let label = status;
+  if (live) {
+    const cur = games.find((g) => !g.finished);
+    label = cur ? `Live · Map ${games.indexOf(cur) + 1}${mapLabel(cur)}` : "Live · between maps";
+  }
+  const s = el("div", "status " + status.toLowerCase(), label);
   if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
-  c.append(s);
-
-  (state?.games ?? []).filter((g) => g.started).forEach((g, i) => {
-    const line = (g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ");
-    const where = mapLabel(g) ? ` (${mapLabel(g).slice(3)})` : "";
-    c.append(el("div", "game", `Map ${i + 1}${where}: ${line}${g.finished ? "" : " • in progress"}`));
-  });
+  foot.append(s);
 
   if (onOpen && (state?.started || state?.finished)) {
     c.classList.add("clickable");
     c.tabIndex = 0;
     c.setAttribute("role", "button");
-    c.append(el("div", "hint", "View player stats →"));
+    foot.append(el("span", "hint", "Player stats →"));
     c.addEventListener("click", () => onOpen(series));
     c.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -147,6 +175,7 @@ function card(series, state, onOpen, pending = false) {
       }
     });
   }
+  c.append(foot);
   return c;
 }
 
