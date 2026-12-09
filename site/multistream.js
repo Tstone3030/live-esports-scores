@@ -144,9 +144,58 @@ function arrangementsFor(n) {
   return out.slice(0, 14);
 }
 
+// ---- Fitting: players keep a 16:9 picture, so a cell with another shape gets black bars.
+// For each arrangement we try a few ways of sizing its rows (or columns) and score the
+// result by how large the pictures end up. Auto picks the best arrangement for the window.
+const GAP = 6, PAD = 6, RATIO = 16 / 9;
+const ALPHAS = [0, 0.5, 1]; // 0 = equal tracks, 1 = tracks sized to give every cell the same shape
+
+function stageSize() {
+  const wrap = $("#streams");
+  return { W: Math.max(1, wrap.clientWidth - 2 * PAD), H: Math.max(1, wrap.clientHeight - 2 * PAD) };
+}
+
+function barHeight() {
+  return document.querySelector(".tile-bar")?.offsetHeight ?? 27;
+}
+
+function trackWeights(a, alpha) {
+  const w = a.rows.map((c) => Math.pow(c, -alpha));
+  const sum = w.reduce((x, y) => x + y, 0);
+  return w.map((x) => x / sum);
+}
+
+// Geometric mean of the picture areas: rewards big pictures but also punishes tiny ones.
+function scoreFit(a, alpha, W, H, bar) {
+  const w = trackWeights(a, alpha);
+  const n = a.rows.length;
+  let logSum = 0, cells = 0;
+  a.rows.forEach((count, i) => {
+    const along = (a.t ? W : H) - GAP * (n - 1);       // size of the axis the tracks split
+    const track = along * w[i];
+    const across = ((a.t ? H : W) - GAP * (count - 1)) / count; // each cell on the other axis
+    const cw = a.t ? track : across, ch = a.t ? across : track;
+    const vw = Math.max(1, Math.min(cw, (ch - bar) * RATIO));
+    for (let k = 0; k < count; k++) { logSum += Math.log(vw * (vw / RATIO)); cells++; }
+  });
+  return Math.exp(logSum / cells);
+}
+
+function bestAlpha(a, W, H, bar) {
+  return ALPHAS.map((alpha) => ({ alpha, score: scoreFit(a, alpha, W, H, bar) })).sort((x, y) => y.score - x.score)[0];
+}
+
+// The arrangement in use (the pick, or the best fit when set to Auto) and how to size its tracks.
 function currentArrangement() {
   const list = arrangementsFor(streams.length);
-  return list.find((a) => a.id === chosen) ?? list[0];
+  if (!list.length) return undefined;
+  const { W, H } = stageSize();
+  const bar = barHeight();
+  const fit = (a) => ({ a, ...bestAlpha(a, W, H, bar) });
+  const picked = list.find((a) => a.id === chosen);
+  // Auto: best score wins; near-ties keep the earlier arrangement so stream 1 stays the big one.
+  const best = picked ? fit(picked) : list.map(fit).reduce((top, cur) => (cur.score > top.score * 1.01 ? cur : top));
+  return { ...best.a, weights: trackWeights(best.a, best.alpha), auto: !picked };
 }
 
 function renderPicker() {
@@ -155,12 +204,18 @@ function renderPicker() {
   if (streams.length < 2) { $("#presets-wrap").hidden = true; return; }
   $("#presets-wrap").hidden = false;
   const cur = currentArrangement();
+  const auto = el("button", "preset auto" + (cur.auto ? " on" : ""), "Auto");
+  auto.type = "button";
+  auto.title = "Auto: pick the arrangement that makes the pictures biggest for this window";
+  auto.setAttribute("aria-pressed", String(cur.auto));
+  auto.addEventListener("click", () => { chosen = null; render(); });
+  box.append(auto);
   for (const a of arrangementsFor(streams.length)) {
-    const b = el("button", "preset" + (a.id === cur.id ? " on" : ""));
+    const b = el("button", "preset" + (!cur.auto && a.id === cur.id ? " on" : ""));
     b.type = "button";
     b.title = "Arrangement: " + a.rows.join(" + ") + (a.t ? " (sideways)" : "");
     b.setAttribute("aria-label", b.title);
-    b.setAttribute("aria-pressed", String(a.id === cur.id));
+    b.setAttribute("aria-pressed", String(!cur.auto && a.id === cur.id));
     const mini = el("span", "mini");
     mini.style.gridTemplateColumns = `repeat(${a.cols}, 1fr)`;
     mini.style.gridTemplateRows = `repeat(${a.rowsN}, 1fr)`;
@@ -226,8 +281,10 @@ function render() {
   for (const [k, node] of tiles) if (!keep.has(k)) { node.remove(); tiles.delete(k); }
   const arr = streams.length ? currentArrangement() : null;
   if (arr) {
-    wrap.style.gridTemplateColumns = `repeat(${arr.cols}, minmax(0, 1fr))`;
-    wrap.style.gridTemplateRows = `repeat(${arr.rowsN}, minmax(0, 1fr))`;
+    const weighted = arr.weights.map((x) => `minmax(0, ${x.toFixed(4)}fr)`).join(" ");
+    const even = (n) => `repeat(${n}, minmax(0, 1fr))`;
+    wrap.style.gridTemplateColumns = arr.t ? weighted : even(arr.cols);
+    wrap.style.gridTemplateRows = arr.t ? even(arr.rowsN) : weighted;
   } else {
     wrap.style.gridTemplateColumns = wrap.style.gridTemplateRows = "";
   }
@@ -255,7 +312,7 @@ function save() {
 }
 
 function encode() {
-  return `a=${currentArrangement()?.id ?? ""}&s=${streams.map((s) => `${s.p}:${s.id}`).join(",")}`;
+  return `a=${chosen ?? ""}&s=${streams.map((s) => `${s.p}:${s.id}`).join(",")}`;
 }
 
 function decode(hash) {
@@ -278,7 +335,7 @@ function load() {
   }
   if (data) {
     streams = data.streams.slice(0, MAX_STREAMS);
-    chosen = typeof data.arrangement === "string" ? data.arrangement : null; // ignored unless valid for this count
+    chosen = typeof data.arrangement === "string" && data.arrangement ? data.arrangement : null; // ignored unless valid for this count
   }
 }
 
@@ -366,6 +423,11 @@ $("#share").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(link); say("Link copied. Opening it restores these streams and this arrangement."); }
   catch { say("Copy this link: " + link); }
 });
+
+let resizeTimer;
+const refit = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (streams.length) render(); }, 120); };
+window.addEventListener("resize", refit);
+document.addEventListener("fullscreenchange", refit);
 
 load();
 render();

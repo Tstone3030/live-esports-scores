@@ -69,6 +69,8 @@ body.ms { height:100vh; height:100dvh; display:flex; overflow:hidden; }
 .presets { display:flex; flex-direction:column; gap:6px; }
 .preset { background:var(--bg); border:1px solid var(--muted); border-radius:6px; padding:3px; cursor:pointer; }
 .preset.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
+.preset.auto { font:600 .72rem system-ui, sans-serif; color:var(--fg); padding:6px 0; }
+.preset.auto.on { color:var(--accent); }
 .mini { display:grid; gap:2px; width:48px; height:30px; }
 .mini i { background:var(--muted); border-radius:2px; font:normal 8px/1 system-ui, sans-serif; color:var(--card); display:grid; place-items:center; }
 .preset.on .mini i { background:var(--accent); }
