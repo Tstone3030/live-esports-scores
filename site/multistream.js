@@ -3,7 +3,6 @@
 
 const MAX_STREAMS = 9;
 const STORE_KEY = "multistream.v1";
-const LAYOUTS = ["grid", "focus", "stack"];
 const PLATFORM = { twitch: "Twitch", kick: "Kick", yt: "YouTube", ytch: "YouTube" };
 
 // Strict patterns: values end up in iframe URLs, so only accept known-safe shapes.
@@ -16,7 +15,7 @@ const OK = {
 
 const $ = (s) => document.querySelector(s);
 let streams = [];
-let layout = "grid";
+let chosen = null; // id of the arrangement picked for the current number of streams
 const tiles = new Map(); // key -> element, kept alive so reordering never reloads a player
 
 const keyOf = (s) => `${s.p}:${s.id}`;
@@ -95,6 +94,87 @@ function btn(label, title, onClick) {
   return b;
 }
 
+
+// ---- Arrangements --------------------------------------------------------------
+// An arrangement is a list of row sizes, e.g. [1, 2] = one wide stream on top and two
+// below. "t" turns it sideways (columns instead of rows). Streams fill their cells, so
+// the page uses all the space the window has.
+const MAX_PER_ROW = 5;
+const DEFAULT_ROWS = { 1: [1], 2: [2], 3: [1, 2], 4: [2, 2], 5: [2, 3], 6: [3, 3], 7: [3, 4], 8: [4, 4], 9: [3, 3, 3] };
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+const lcm = (a, b) => (a * b) / gcd(a, b);
+
+function balanced(n, k) {
+  const base = Math.floor(n / k), extra = n % k;
+  if (base < 1) return [];
+  const asc = Array.from({ length: k }, (_, i) => base + (i >= k - extra ? 1 : 0));
+  return [asc, [...asc].reverse()];
+}
+
+function geometry(rows, t) {
+  const L = rows.reduce(lcm, 1);
+  const rects = [];
+  rows.forEach((count, line) => {
+    const span = L / count;
+    for (let j = 0; j < count; j++) {
+      rects.push(t ? { r: j * span + 1, rs: span, c: line + 1, cs: 1 } : { r: line + 1, rs: 1, c: j * span + 1, cs: span });
+    }
+  });
+  return { rects, cols: t ? rows.length : L, rowsN: t ? L : rows.length };
+}
+
+function arrangementsFor(n) {
+  const cand = [];
+  for (let k = 1; k <= Math.min(n, 4); k++) cand.push(...balanced(n, k));
+  if (n >= 3) { cand.push([1, n - 1], [n - 1, 1]); }
+  if (n >= 4) for (const a of balanced(n - 1, 2)) cand.push([1, ...a], [...a, 1]);
+  if (DEFAULT_ROWS[n]) cand.unshift(DEFAULT_ROWS[n]);
+  const seen = new Set(), out = [];
+  for (const t of [false, true]) {
+    for (const rows of cand) {
+      if (rows.length > 4 || rows.some((c) => c > MAX_PER_ROW || c < 1) || rows.reduce((a, b) => a + b, 0) !== n) continue;
+      const g = geometry(rows, t);
+      const sig = g.rects.map((x) => [x.r / g.rowsN, x.rs / g.rowsN, x.c / g.cols, x.cs / g.cols].map((v) => v.toFixed(3)).join(",")).join("|");
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      out.push({ id: (t ? "t" : "") + rows.join("."), rows, t, ...g });
+    }
+  }
+  return out.slice(0, 14);
+}
+
+function currentArrangement() {
+  const list = arrangementsFor(streams.length);
+  return list.find((a) => a.id === chosen) ?? list[0];
+}
+
+function renderPicker() {
+  const box = $("#presets");
+  box.replaceChildren();
+  if (streams.length < 2) { $("#presets-wrap").hidden = true; return; }
+  $("#presets-wrap").hidden = false;
+  const cur = currentArrangement();
+  for (const a of arrangementsFor(streams.length)) {
+    const b = el("button", "preset" + (a.id === cur.id ? " on" : ""));
+    b.type = "button";
+    b.title = "Arrangement: " + a.rows.join(" + ") + (a.t ? " (sideways)" : "");
+    b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-pressed", String(a.id === cur.id));
+    const mini = el("span", "mini");
+    mini.style.gridTemplateColumns = `repeat(${a.cols}, 1fr)`;
+    mini.style.gridTemplateRows = `repeat(${a.rowsN}, 1fr)`;
+    a.rects.forEach((x, i) => {
+      const cell = el("i", "", String(i + 1));
+      cell.style.gridArea = `${x.r} / ${x.c} / span ${x.rs} / span ${x.cs}`;
+      mini.append(cell);
+    });
+    b.append(mini);
+    b.addEventListener("click", () => { chosen = a.id; render(); });
+    box.append(b);
+  }
+}
+
 function makeTile(s) {
   const tile = el("section", "tile");
   tile.dataset.key = keyOf(s);
@@ -142,32 +222,40 @@ function makeTile(s) {
 
 function render() {
   const wrap = $("#streams");
-  wrap.className = "streams layout-" + layout;
   const keep = new Set(streams.map(keyOf));
   for (const [k, node] of tiles) if (!keep.has(k)) { node.remove(); tiles.delete(k); }
+  const arr = streams.length ? currentArrangement() : null;
+  if (arr) {
+    wrap.style.gridTemplateColumns = `repeat(${arr.cols}, minmax(0, 1fr))`;
+    wrap.style.gridTemplateRows = `repeat(${arr.rowsN}, minmax(0, 1fr))`;
+  } else {
+    wrap.style.gridTemplateColumns = wrap.style.gridTemplateRows = "";
+  }
   streams.forEach((s, i) => {
     const k = keyOf(s);
     let tile = tiles.get(k);
     if (!tile) { tile = makeTile(s); tiles.set(k, tile); wrap.append(tile); }
-    // CSS order, not DOM moves: moving an iframe in the DOM would reload the player.
-    tile.style.order = String(i);
+    // Slots are set with CSS grid placement, not by moving the element: moving an iframe in the
+    // DOM would reload the player.
+    const x = arr.rects[i];
+    tile.style.gridArea = `${x.r} / ${x.c} / span ${x.rs} / span ${x.cs}`;
     tile.classList.toggle("main", i === 0);
-    tile.style.gridRow = layout === "focus" && i === 0 ? `1 / span ${Math.max(1, streams.length - 1)}` : "";
   });
   const empty = $("#empty") ?? Object.assign(el("p", "ms-empty", "No streams yet. Paste a Twitch, Kick or YouTube link above."), { id: "empty" });
   if (!streams.length) wrap.append(empty); else empty.remove();
-  document.querySelectorAll("#layouts button").forEach((b) => b.classList.toggle("on", b.dataset.layout === layout));
+  wrap.classList.toggle("is-empty", !streams.length);
+  renderPicker();
   save();
 }
 
 function save() {
-  const data = { layout, streams };
+  const data = { arrangement: chosen, streams };
   try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* storage may be blocked */ }
   history.replaceState(null, "", streams.length ? "#" + encode() : location.pathname + location.search);
 }
 
 function encode() {
-  return `l=${layout}&s=${streams.map((s) => `${s.p}:${s.id}`).join(",")}`;
+  return `a=${currentArrangement()?.id ?? ""}&s=${streams.map((s) => `${s.p}:${s.id}`).join(",")}`;
 }
 
 function decode(hash) {
@@ -176,7 +264,7 @@ function decode(hash) {
     const i = x.indexOf(":");
     return { p: x.slice(0, i), id: x.slice(i + 1) };
   }).filter(valid);
-  return { layout: p.get("l"), streams: list };
+  return { arrangement: p.get("a"), streams: list };
 }
 
 function load() {
@@ -185,12 +273,12 @@ function load() {
   if (!data?.streams.length) {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null");
-      if (saved) data = { layout: saved.layout, streams: (saved.streams ?? []).filter(valid) };
+      if (saved) data = { arrangement: saved.arrangement, streams: (saved.streams ?? []).filter(valid) };
     } catch { /* ignore */ }
   }
   if (data) {
     streams = data.streams.slice(0, MAX_STREAMS);
-    if (LAYOUTS.includes(data.layout)) layout = data.layout;
+    chosen = typeof data.arrangement === "string" ? data.arrangement : null; // ignored unless valid for this count
   }
 }
 
@@ -242,9 +330,10 @@ $("#add-form").addEventListener("submit", (e) => {
   add(input.value);
   if (!$("#msg").classList.contains("error")) input.value = "";
 });
-$("#layouts").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-layout]");
-  if (b) { layout = b.dataset.layout; render(); }
+$("#fill").addEventListener("click", () => {
+  const stage = $("#streams");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => say("Your browser blocked full screen.", true));
 });
 $("#clear").addEventListener("click", () => { streams = []; say(""); render(); });
 $("#share").addEventListener("click", async () => {

@@ -18,18 +18,17 @@
       <button type="submit">Add stream</button>
     </form>
     <div class="ms-tools">
-      <span class="ms-label">Layout</span>
-      <div id="layouts" class="seg" role="group" aria-label="Layout">
-        <button type="button" data-layout="grid">Grid</button>
-        <button type="button" data-layout="focus">Focus</button>
-        <button type="button" data-layout="stack">Stack</button>
-      </div>
+      <span id="presets-wrap" hidden>
+        <span class="ms-label">Arrangement</span>
+        <span id="presets" class="presets" role="group" aria-label="Arrangement"></span>
+      </span>
+      <button type="button" id="fill">Full screen</button>
       <button type="button" id="share">Copy share link</button>
       <button type="button" id="clear">Remove all</button>
     </div>
     <p id="msg" class="ms-msg" role="status"></p>
   </header>
-  <main id="streams" class="streams layout-grid"></main>
+  <main id="streams" class="streams"></main>
   <footer>
     Streams play inside each platform's own player and start muted; use a player's volume control to unmute.
     Some streams don't allow embedding, and then open on the platform instead. Many players at once are heavy on a computer.

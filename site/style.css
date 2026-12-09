@@ -54,8 +54,9 @@ table.stats .txt { text-align:left; }
 .topnav a.on { color:var(--fg); box-shadow:inset 0 -3px 0 var(--accent); }
 
 /* Multi-stream page */
-.ms-head { flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:10px; }
-.ms-add { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.ms-head { flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+.ms-head h1 { font-size:1.05rem; }
+.ms-add { display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1 1 360px; }
 .ms-add input { flex:1 1 280px; min-width:0; padding:8px 12px; border-radius:8px; border:1px solid var(--muted); background:var(--card); color:var(--fg); font:inherit; }
 .ms-add button, .ms-tools button { background:var(--card); color:var(--fg); border:1px solid var(--muted); padding:7px 14px; border-radius:999px; cursor:pointer; font:inherit; }
 .ms-add button { background:var(--accent); border-color:var(--accent); color:#fff; }
@@ -63,22 +64,25 @@ table.stats .txt { text-align:left; }
 .ms-label { color:var(--muted); font-size:.85rem; }
 .seg { display:inline-flex; gap:4px; }
 .seg button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-.ms-msg { margin:0; min-height:1.2em; color:var(--muted); font-size:.9rem; }
+.ms-msg { margin:0; flex:1 1 100%; color:var(--muted); font-size:.85rem; }
+.ms-msg:empty { display:none; }
 .ms-msg.error { color:var(--live); }
 .ms-empty { color:var(--muted); grid-column:1/-1; }
-.streams { display:grid; gap:12px; padding:0 16px 16px; align-items:start; }
-.streams.layout-grid { grid-template-columns:repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-.streams.layout-stack { grid-template-columns:minmax(0, 1fr); max-width:1100px; margin:0 auto; }
-.streams.layout-focus { grid-template-columns:minmax(0, 3fr) minmax(0, 1fr); }
-.streams.layout-focus .tile { grid-column:2; }
-.streams.layout-focus .tile.main { grid-column:1; }
-@media (max-width:800px) {
-  .streams.layout-focus { grid-template-columns:minmax(0, 1fr); }
-  .streams.layout-focus .tile, .streams.layout-focus .tile.main { grid-column:1; grid-row:auto !important; }
-}
-.tile { background:var(--card); border-radius:10px; overflow:hidden; outline:2px solid transparent; }
+body.ms { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; }
+body.ms footer { padding:6px 16px; font-size:.75rem; }
+.ms-head { padding:6px 16px; }
+.presets { display:inline-flex; flex-wrap:wrap; gap:6px; vertical-align:middle; }
+.preset { background:var(--card); border:1px solid var(--muted); border-radius:6px; padding:3px; cursor:pointer; }
+.preset.on { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
+.mini { display:grid; gap:2px; width:38px; height:24px; }
+.mini i { background:var(--muted); border-radius:2px; font:normal 8px/1 system-ui, sans-serif; color:var(--card); display:grid; place-items:center; }
+.preset.on .mini i { background:var(--accent); }
+.streams { flex:1 1 auto; min-height:380px; display:grid; gap:6px; padding:0 8px 8px; }
+.streams.is-empty { display:block; min-height:120px; }
+.streams:fullscreen { background:var(--bg); padding:6px; }
+.tile { background:var(--card); border-radius:8px; overflow:hidden; outline:2px solid transparent; display:flex; flex-direction:column; min-width:0; min-height:0; }
 .tile.drop { outline-color:var(--accent); }
-.tile-bar { display:flex; align-items:center; gap:8px; padding:6px 8px; font-size:.85rem; }
+.tile-bar { display:flex; align-items:center; gap:8px; padding:3px 8px; font-size:.8rem; flex:none; }
 .handle { cursor:grab; color:var(--muted); user-select:none; padding:0 4px; }
 .badge { padding:1px 8px; border-radius:999px; font-size:.7rem; font-weight:700; color:#fff; background:var(--muted); }
 .badge.twitch { background:#7c4dff; }
@@ -88,6 +92,13 @@ table.stats .txt { text-align:left; }
 .tile-actions { margin-left:auto; display:inline-flex; gap:2px; }
 .icon { background:none; border:none; color:var(--muted); cursor:pointer; padding:2px 7px; border-radius:6px; font:inherit; text-decoration:none; }
 .icon:hover, .icon:focus-visible { color:var(--fg); background:var(--bg); }
-.frame { aspect-ratio:16 / 9; background:#000; }
+.frame { flex:1 1 0; min-height:0; background:#000; }
 .frame iframe { width:100%; height:100%; border:0; display:block; }
 body.dragging .frame iframe { pointer-events:none; }
+/* Narrow screens: no room to tile side by side, so stack the streams and scroll. */
+@media (max-width:800px) {
+  .streams { display:flex; flex-direction:column; min-height:0; }
+  .streams .tile { grid-area:auto !important; }
+  .streams .frame { flex:none; aspect-ratio:16 / 9; }
+  .streams:fullscreen { overflow:auto; }
+}
