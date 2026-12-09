@@ -182,6 +182,9 @@ function scoreFit(a, alpha, W, H, bar) {
 }
 
 function bestAlpha(a, W, H, bar) {
+  // One stream on top and two below: give the top row a bit more height (about 58%) so its
+  // picture grows and its side bars shrink, without making the bottom two small.
+  if (!a.t && a.rows.length === 2 && a.rows[0] === 1 && a.rows[1] === 2) return { alpha: 0.5, score: scoreFit(a, 0.5, W, H, bar) };
   return ALPHAS.map((alpha) => ({ alpha, score: scoreFit(a, alpha, W, H, bar) })).sort((x, y) => y.score - x.score)[0];
 }
 
