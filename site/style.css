@@ -143,4 +143,5 @@ button.group-head { background:none; border:0; cursor:pointer; font:inherit; fon
 .group.live .group-title { color:var(--live); }
 .group.done .cards .card { opacity:.85; }
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
-.topnav .sound-toggle + .theme-toggle { margin-left:8px; }
+.sound-toggle[hidden] { display:none; }
+.topnav .sound-toggle:not([hidden]) + .theme-toggle { margin-left:8px; }

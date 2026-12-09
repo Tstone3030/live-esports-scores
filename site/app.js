@@ -190,6 +190,8 @@ function sectionsFor(rows, now) {
 }
 
 function syncToolbar() {
+  // The sound button belongs to the open match, so it only shows in the match view.
+  document.querySelectorAll("[data-sound-toggle]").forEach((b) => { b.hidden = !selected; });
   const bar = $("#toolbar");
   if (!bar) return;
   bar.hidden = !!selected || !lastRows.length;
