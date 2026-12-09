@@ -1,0 +1,182 @@
+// Dota 2 source comparison (GRID vs OpenDota). A standalone test page: it is not linked from
+// the main scores page and changes nothing there. It records the wall-clock time each source
+// first reports an event, so the real delay of each can be measured on a live match.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const POLL_MS = Number(new URLSearchParams(location.search).get("poll")) || 15000; // ?poll=ms for testing
+  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const dur = (ms) => {
+    const s = Math.round(Math.abs(ms) / 1000);
+    return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  };
+  const norm = (n) => String(n ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const sameTeam = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); };
+
+  async function gql(path, query, variables = {}) {
+    const res = await fetch(CONFIG.WORKER_URL + path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, variables }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) throw new Error(`GRID request failed (${res.status})`);
+    if (json.errors?.length) throw new Error(json.errors[0].message);
+    return json.data;
+  }
+
+  // ---- Series picker ----
+  let seriesList = [];
+  async function loadList() {
+    const pick = $("pick");
+    try {
+      const titles = (await gql("/central-data", QUERIES.titles)).titles;
+      const dota = titles.find((t) => t.nameShortened === "dota" || /defense of the ancients 2/i.test(t.name));
+      if (!dota) throw new Error("This GRID key can't see Dota 2.");
+      const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+      const data = await gql("/central-data", QUERIES.seriesList, {
+        titleId: dota.id, from: midnight.toISOString(), to: new Date(Date.now() + 24 * 3600e3).toISOString(),
+      });
+      seriesList = data.allSeries.edges.map((e) => e.node).filter((s) => s.type !== "LOOPFEED");
+      pick.replaceChildren(new Option("Choose a series…", ""));
+      for (const s of seriesList) {
+        const names = (s.teams ?? []).map((t) => t.baseInfo?.name ?? "TBD").join(" vs ");
+        const when = new Date(s.startTimeScheduled).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+        pick.append(new Option(`${when} · ${names} · ${s.id}`, s.id));
+      }
+    } catch (e) { pick.replaceChildren(new Option("Couldn't load: " + e.message, "")); }
+  }
+
+  // ---- Event store ----
+  // events: key -> { label, grid: ms|null, od: ms|null, order }
+  let events, logRows, timer, watching, teamNames, seen;
+  function record(source, key, label, order) {
+    const e = events.get(key) ?? { label, grid: null, od: null, order };
+    if (e[source] == null) {
+      e[source] = Date.now();
+      events.set(key, e);
+      logRows.push({ t: e[source], source: source === "grid" ? "GRID" : "OpenDota", label });
+      render();
+    }
+  }
+
+  // ---- GRID ----
+  let gridMapOrdinal; // ordinal (this session) of each GRID game, by index in games[]
+  async function pollGrid() {
+    const d = await gql("/series-state", QUERIES.seriesState, { id: watching });
+    const st = d.seriesState;
+    if (!st) { $("grid-now").textContent = "GRID has no state for this series yet."; return; }
+    teamNames = teamNames ?? st.teams.map((t) => t.name);
+    const age = st.updatedAt ? Date.now() - new Date(st.updatedAt).getTime() : null;
+    const games = (st.games ?? []).filter((g) => g.started);
+    const lines = [`Series: <b>${st.teams.map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}</b> · started: <b>${st.started}</b> · finished: <b>${st.finished}</b>`,
+      age != null ? `GRID <code>updatedAt</code> is <b>${dur(age)}</b> old` : ""];
+    if (st.started) record("grid", "series-start", "Series started", 0);
+    games.forEach((g, i) => {
+      gridMapOrdinal = gridMapOrdinal ?? i; // first game this session defines ordinal 1
+      const n = i - gridMapOrdinal + 1;
+      const sc = (g.teams ?? []).map((t) => t.score ?? 0);
+      const total = sc.reduce((a, b) => a + b, 0);
+      lines.push(`Map ${i + 1}: ${(g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}${g.finished ? " (final)" : " (live)"}`);
+      record("grid", `m${n}-start`, `Map ${n} started`, n * 1000);
+      if (total > 0) record("grid", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total);
+      if (g.finished) record("grid", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
+    });
+    if (st.finished) record("grid", "series-end", "Series ended", 1e9);
+    $("grid-now").innerHTML = lines.filter(Boolean).join("<br>");
+  }
+
+  // ---- OpenDota ----
+  const odMaps = new Map(); // match_id -> session ordinal
+  async function pollOpenDota() {
+    const res = await fetch("https://api.opendota.com/api/live");
+    if (!res.ok) throw new Error(`OpenDota request failed (${res.status})`);
+    const all = await res.json();
+    if (!teamNames) { $("od-now").textContent = "Waiting for GRID to report the team names…"; return; }
+    const [a, b] = teamNames;
+    const mine = all.filter((g) => g.league_id &&
+      ((sameTeam(g.team_name_radiant, a) && sameTeam(g.team_name_dire, b)) || (sameTeam(g.team_name_radiant, b) && sameTeam(g.team_name_dire, a))))
+      .sort((x, y) => Number(x.match_id) - Number(y.match_id));
+    if (!mine.length) { $("od-now").textContent = "No live OpenDota game for these teams (yet)."; return; }
+    const lines = [];
+    for (const g of mine) {
+      if (!odMaps.has(g.match_id)) odMaps.set(g.match_id, odMaps.size + 1);
+      const n = odMaps.get(g.match_id);
+      const total = (g.radiant_score ?? 0) + (g.dire_score ?? 0);
+      const age = g.last_update_time ? Date.now() - g.last_update_time * 1000 : null;
+      const ended = g.deactivate_time > 0;
+      lines.push(`Map ${n} (match ${g.match_id}): <b>${g.team_name_radiant} ${g.radiant_score} – ${g.dire_score} ${g.team_name_dire}</b> · clock <b>${dur(Math.max(g.game_time, 0) * 1000)}</b>${ended ? " · ended" : ""}` +
+        (age != null ? ` · feed row is <b>${dur(age)}</b> old` : ""));
+      if (g.game_time > 0) record("od", `m${n}-start`, `Map ${n} started`, n * 1000);
+      if (total > 0) record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total);
+      if (ended) record("od", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
+    }
+    $("od-now").innerHTML = lines.join("<br>");
+  }
+
+  // ---- Rendering ----
+  function render() {
+    const rows = [...events.values()].sort((x, y) => x.order - y.order);
+    const diffs = [];
+    $("summary").replaceChildren(...rows.map((e) => {
+      const tr = document.createElement("tr");
+      const cell = (txt, cls) => { const td = document.createElement("td"); td.textContent = txt; if (cls) td.className = cls; return td; };
+      let diffTxt = "waiting…", cls = "";
+      if (e.grid != null && e.od != null) {
+        const d = e.grid - e.od; // positive: OpenDota saw it first
+        if (e.label.includes("total kills")) diffs.push(d);
+        diffTxt = Math.abs(d) < 2000 ? "about the same" : d > 0 ? `OpenDota ${dur(d)} earlier` : `GRID ${dur(d)} earlier`;
+        cls = d > 2000 ? "ahead" : d < -2000 ? "behind" : "";
+      } else if (e.grid != null) diffTxt = "only GRID so far";
+      else if (e.od != null) diffTxt = "only OpenDota so far";
+      tr.append(cell(e.label), cell(e.grid != null ? clock(e.grid) : "–"), cell(e.od != null ? clock(e.od) : "–"), cell(diffTxt, cls));
+      return tr;
+    }));
+    if (diffs.length) {
+      const s = [...diffs].sort((x, y) => x - y), med = s[Math.floor(s.length / 2)];
+      $("median").textContent = `${diffs.length} kill-score changes seen by both sources. Median: ` +
+        (Math.abs(med) < 2000 ? "about the same time." : med > 0 ? `OpenDota is ${dur(med)} ahead of GRID.` : `GRID is ${dur(med)} ahead of OpenDota.`) +
+        " (Resolution is limited by the 15-second polling.)";
+    }
+    $("log").replaceChildren(...[...logRows].reverse().map((r) => {
+      const tr = document.createElement("tr");
+      [clock(r.t), r.source, r.label].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.append(td); });
+      return tr;
+    }));
+  }
+
+  async function tick() {
+    const msgs = [];
+    for (const [name, fn] of [["GRID", pollGrid], ["OpenDota", pollOpenDota]]) {
+      try { await fn(); } catch (e) { msgs.push(`${name}: ${e.message}`); }
+    }
+    $("status").textContent = (msgs.length ? msgs.join(" · ") + " · " : "") + "Last poll " + clock(Date.now());
+  }
+
+  function begin() {
+    const id = ($("manual").value.trim() || $("pick").value).trim();
+    if (!id) { $("status").textContent = "Choose a series or paste an id first."; return; }
+    watching = id; events = new Map(); logRows = []; teamNames = null; gridMapOrdinal = undefined; odMaps.clear();
+    const fromList = seriesList.find((s) => s.id === id);
+    if (fromList) teamNames = (fromList.teams ?? []).map((t) => t.baseInfo?.name);
+    $("go").disabled = true; $("stop").disabled = false;
+    $("grid-now").textContent = "Polling…"; $("od-now").textContent = "Polling…";
+    render(); tick();
+    clearInterval(timer);
+    timer = setInterval(() => { if (!document.hidden) tick(); }, POLL_MS);
+  }
+  function end() {
+    clearInterval(timer); $("go").disabled = false; $("stop").disabled = true;
+    $("status").textContent += " · Stopped.";
+  }
+
+  $("go").onclick = begin;
+  $("stop").onclick = end;
+  $("reload").onclick = loadList;
+  $("copy").onclick = async () => {
+    const lines = [...(events?.values() ?? [])].sort((x, y) => x.order - y.order).map((e) =>
+      `${e.label}\tGRID ${e.grid != null ? clock(e.grid) : "-"}\tOpenDota ${e.od != null ? clock(e.od) : "-"}`);
+    lines.push("", $("median").textContent);
+    try { await navigator.clipboard.writeText(lines.join("\n")); $("status").textContent = "Copied results."; }
+    catch { $("status").textContent = "Couldn't copy; select the table instead."; }
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && watching && !$("stop").disabled) tick(); });
+  loadList();
+})();

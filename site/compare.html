@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dota 2 Source Compare</title>
+  <script src="theme.js"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .cmp { display:block; max-width:1100px; }
+    .cmp p.note { color:var(--muted); font-size:.9rem; margin:0 0 12px; }
+    .cmp .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+    .cmp select, .cmp input { background:var(--card); color:var(--fg); border:1px solid var(--muted); border-radius:6px; padding:6px 8px; }
+    .cmp select { min-width:320px; max-width:100%; }
+    .cmp button { background:var(--card); color:var(--fg); border:1px solid var(--muted); padding:6px 14px; border-radius:999px; cursor:pointer; }
+    .cmp button.go { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .cmp .panels { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; margin:12px 0; }
+    .cmp .panel { background:var(--card); border-radius:10px; padding:12px 14px; }
+    .cmp .panel h2 { font-size:.95rem; margin:0 0 6px; }
+    .cmp .panel div { font-size:.85rem; color:var(--muted); }
+    .cmp .panel b { color:var(--fg); }
+    .cmp table { width:100%; border-collapse:collapse; font-size:.85rem; margin:8px 0 16px; }
+    .cmp th, .cmp td { text-align:left; padding:5px 8px; border-bottom:1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+    .cmp th { color:var(--muted); font-weight:600; }
+    .cmp td.ahead { color:var(--win); font-weight:600; }
+    .cmp td.behind { color:var(--live); font-weight:600; }
+    .cmp h3 { font-size:1rem; margin:16px 0 4px; }
+    .cmp #status { color:var(--muted); font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <header><h1>Dota 2 source compare</h1><a href="index.html">Back</a></header>
+  <main class="cmp">
+    <p class="note">
+      Watches one live Dota 2 series on GRID and OpenDota at the same time and records when each source first
+      shows the map start, every kill-score change and the map end. Leave this tab open (and visible) while the
+      match plays, then read the summary. It polls GRID once every 15 seconds; close the main scores page
+      while testing so GRID's request limit isn't shared.
+    </p>
+    <div class="row">
+      <select id="pick"><option value="">Loading today's Dota 2 series…</option></select>
+      <button id="reload" type="button">Reload list</button>
+    </div>
+    <div class="row">
+      <input id="manual" placeholder="or paste a series id" size="22">
+      <button id="go" class="go" type="button">Start watching</button>
+      <button id="stop" type="button" disabled>Stop</button>
+      <button id="copy" type="button">Copy results</button>
+      <span id="status"></span>
+    </div>
+
+    <div class="panels">
+      <div class="panel"><h2>GRID</h2><div id="grid-now">Not started.</div></div>
+      <div class="panel"><h2>OpenDota</h2><div id="od-now">Not started.</div></div>
+    </div>
+
+    <h3>Summary: who showed it first</h3>
+    <table><thead><tr><th>Event</th><th>GRID saw it</th><th>OpenDota saw it</th><th>Difference</th></tr></thead><tbody id="summary"></tbody></table>
+    <h3>Median delay</h3>
+    <div id="median">Waiting for matching events.</div>
+    <h3>Raw log</h3>
+    <table><thead><tr><th>Time</th><th>Source</th><th>Event</th></tr></thead><tbody id="log"></tbody></table>
+  </main>
+  <script src="config.js"></script>
+  <script src="queries.js"></script>
+  <script src="compare.js"></script>
+</body>
+</html>
