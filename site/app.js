@@ -145,7 +145,22 @@ function card(series, state, onOpen) {
   return c;
 }
 
-const tournamentOf = (s) => s.tournament?.nameShortened || s.tournament?.name || null;
+// Tournament name for display. GRID's full name carries the stage in parentheses, e.g.
+// "Pacific - LCQ (Regional Qualifier: Regional Qualifier)"; its short name is only the stage.
+// So use the full name without the stage, and show Valorant regional events as "VCT <Region>".
+function tournamentOf(s) {
+  const t = s.tournament;
+  if (!t) return null;
+  const base = (t.name ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (s.title?.nameShortened === "val") {
+    const m = /^(Pacific|Americas|EMEA|China)\b/i.exec(base);
+    if (m) {
+      const r = m[1].toLowerCase();
+      return "VCT " + (r === "emea" ? "EMEA" : r.charAt(0).toUpperCase() + r.slice(1));
+    }
+  }
+  return base || t.nameShortened || null;
+}
 
 // ---- Match list: sections by time, with tournament and team filters ----
 const listFilter = { tournament: "", q: "" };
