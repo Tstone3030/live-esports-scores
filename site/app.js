@@ -487,11 +487,11 @@ function start() {
   timer = setInterval(() => { if (!document.hidden) refresh(); }, selected ? DETAIL_POLL_MS : POLL_MS);
 }
 
-document.querySelectorAll("nav button").forEach((b) =>
+document.querySelectorAll("button[data-game]").forEach((b) =>
   b.addEventListener("click", () => {
     active = b.dataset.game;
     selected = null;
-    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x === b));
     start();
   })
 );
