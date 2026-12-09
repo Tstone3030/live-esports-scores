@@ -192,3 +192,11 @@ tbody.won .team-score { color:var(--win); }
   table.stats.box th, table.stats.box td { padding:5px 7px; }
 }
 table.stats.box td.txt:not(:first-child), table.stats.box th.txt:not(:first-child) { width:1%; padding-right:18px; }
+.tabs { align-items:center; }
+.cap-actions { margin-left:auto; display:flex; gap:6px; padding-bottom:4px; }
+.tabs .cap-btn { background:var(--card); color:var(--fg); border:1px solid color-mix(in srgb, var(--muted) 50%, transparent); border-radius:8px; padding:5px 11px; margin:0; font:inherit; font-size:.8rem; font-weight:600; cursor:pointer; }
+.tabs .cap-btn:hover { border-color:var(--accent); color:var(--accent); }
+.view-label { font-size:.78rem; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:2px 2px 8px; }
+.cap-foot { margin:8px 2px 0; }
+.capture.capturing { padding:18px; background:var(--bg); }
+.capture.capturing .tabs { display:none; }

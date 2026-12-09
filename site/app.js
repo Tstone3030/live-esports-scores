@@ -346,8 +346,19 @@ const agentName = (p) => (p.character?.name ? p.character.name.charAt(0).toUpper
 
 // Column headers and rows for one team's players, by game and tab. Valorant's headshot count
 // is headshot hits (it can exceed kills), so it is left out rather than shown as a pair.
+// Some CS2 names carry badge prefixes from the match server, e.g. "⑳ ⦻ ★ proSHOW". Drop leading
+// tokens that have no letters or decimal digits; a name made only of symbols is left as is.
+function cleanName(name) {
+  if (typeof name !== "string") return name;
+  const parts = name.trim().split(/\s+/);
+  let i = 0;
+  while (i < parts.length - 1 && !/[\p{L}\p{Nd}]/u.test(parts[i])) i++;
+  const out = parts.slice(i).join(" ");
+  return out && /[\p{L}\p{Nd}]/u.test(out) ? out : name;
+}
+
 function teamData(game, view, players) {
-  const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  const sorted = (players ?? []).map((p) => ({ ...p, name: cleanName(p.name) })).sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
   if (game === "valorant") {
     if (view === "combo") return { headers: ["Player", "K", "D", "A", "DMG", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) };
     if (view === "total") return { headers: ["Player", "K", "D", "A", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]) };
@@ -476,6 +487,84 @@ function dotaBanner(g, index) {
   return banner;
 }
 
+// Which tab is showing, as a caption that also appears in the saved image.
+function viewLabel(st, view) {
+  const g = typeof view === "number" ? st.games?.[view] : null;
+  const text = view === "total" ? "Series total"
+    : view === "combo" ? `Maps 1-${comboGames(st).length}`
+    : `Game ${view + 1}${g?.map?.name ? " · " + g.map.name : ""}`;
+  return el("div", "view-label", text);
+}
+
+// "Copy image" and "Save image" for the scoreboard + boxscore (the tabs and buttons are left out).
+function captureButtons(node, st, view) {
+  const box = el("span", "cap-actions");
+  const copy = el("button", "cap-btn", "Copy image");
+  const save = el("button", "cap-btn", "Save image");
+  copy.type = save.type = "button";
+  const flash = (b, text, ms = 1800) => {
+    const old = b.textContent;
+    b.textContent = text;
+    setTimeout(() => { b.textContent = old; }, ms);
+  };
+  const blobPromise = async () => {
+    if (!window.htmlToImage) throw new Error("image tool not loaded");
+    node.classList.add("capturing");
+    try {
+      const dataUrl = await window.htmlToImage.toPng(node, {
+        pixelRatio: 2,
+        skipFonts: true,
+        backgroundColor: getComputedStyle(document.body).backgroundColor,
+        filter: (n) => !(n.classList && n.classList.contains("tabs")),
+      });
+      return await (await fetch(dataUrl)).blob();
+    } finally {
+      node.classList.remove("capturing");
+    }
+  };
+  const fileName = () => {
+    const names = (st.teams ?? []).map((t) => t.name).filter(Boolean).join(" vs ");
+    const part = view === "total" ? "series" : view === "combo" ? "maps" : `game-${view + 1}`;
+    return (`${names} ${part}`.trim() || "boxscore").replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-") + ".png";
+  };
+  const download = (blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName();
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  copy.addEventListener("click", async () => {
+    flash(copy, "Working…", 4000);
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise() })]);
+        copy.textContent = "Copied ✓";
+      } else {
+        download(await blobPromise());
+        copy.textContent = "Saved (copy not supported)";
+      }
+    } catch (err) {
+      console.warn("copy failed", err);
+      copy.textContent = "Couldn't copy";
+    }
+    setTimeout(() => { copy.textContent = "Copy image"; }, 2200);
+  });
+  save.addEventListener("click", async () => {
+    save.textContent = "Working…";
+    try {
+      download(await blobPromise());
+      save.textContent = "Saved ✓";
+    } catch (err) {
+      console.warn("save failed", err);
+      save.textContent = "Couldn't save";
+    }
+    setTimeout(() => { save.textContent = "Save image"; }, 2200);
+  });
+  box.append(copy, save);
+  return box;
+}
+
 // Series scoreboard: teams on either side of the maps-won score, with the tournament and status.
 function scoreboard(st, series) {
   const [a, b] = st.teams ?? [];
@@ -505,7 +594,8 @@ function renderDetail(st) {
   back.addEventListener("click", closeDetail);
   wrap.append(back);
 
-  wrap.append(scoreboard(st, selected.series));
+  const cap = el("div", "capture");
+  cap.append(scoreboard(st, selected.series));
 
   const tabs = el("div", "tabs");
   const addTab = (key, text) => {
@@ -522,9 +612,11 @@ function renderDetail(st) {
   (st.games ?? []).forEach((g, i) => {
     if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
   });
-  wrap.append(tabs);
+  tabs.append(captureButtons(cap, st, view));
+  cap.append(tabs);
+  cap.append(viewLabel(st, view));
   if (view !== "total" && view !== "combo" && st.games?.[view]) {
-    wrap.append(roundBased(game) ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
+    cap.append(roundBased(game) ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
   }
 
   let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
@@ -533,12 +625,13 @@ function renderDetail(st) {
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
   }
-  wrap.append(boxscore(game, view, teams, selected.series));
+  cap.append(boxscore(game, view, teams, selected.series));
   if (st.updatedAt) {
-    const foot = el("div", "status", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
+    const foot = el("div", "status cap-foot", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
     if (!st.finished) foot.append(document.createTextNode(" · "), tickSpan((Date.now() - Date.parse(st.updatedAt)) / 1000, 1, "age"));
-    wrap.append(foot);
+    cap.append(foot);
   }
+  wrap.append(cap);
   return wrap;
 }
 
