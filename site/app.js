@@ -514,6 +514,7 @@ async function refreshDetail() {
     }
     if (!st) throw new Error("No stats available for this match yet");
     lastDetail.set(selected.series.id, { st, at: new Date() });
+    checkSounds(selected.series.id, st, selected.game, true);
     list.replaceChildren(renderDetail(st));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
@@ -542,6 +543,22 @@ function closeDetail() {
   syncToolbar();
   renderRows();
   start();
+}
+
+// ---- Sound alerts: pop on a finished round, bell on a finished map ----
+// Compares each new state with the last one seen for that series, so nothing plays on first load.
+// Rounds are only known for the match open in the detail view; maps are tracked everywhere.
+const seenCounts = new Map(); // series id -> { maps, rounds }
+function checkSounds(seriesId, st, game, detail) {
+  if (!st || !window.SOUND) return;
+  const games = st.games ?? [];
+  const maps = games.filter((g) => g.finished).length;
+  const rounds = detail && roundBased(game) ? games.reduce((n, g) => n + roundsOf(g).filter((r) => r.finished).length, 0) : null;
+  const prev = seenCounts.get(seriesId);
+  seenCounts.set(seriesId, { maps, rounds: rounds ?? prev?.rounds ?? null });
+  if (!prev || document.hidden) return;
+  if (maps > prev.maps) window.SOUND.bell();
+  else if (rounds != null && prev.rounds != null && rounds > prev.rounds) window.SOUND.pop();
 }
 
 const finishedStates = new Map(); // finished series never change; fetch once
@@ -578,6 +595,7 @@ async function stateFor(series, now, budget) {
     // A missing state mid-match (e.g. between maps) must not make a live match vanish.
     if (!st) return lastStates.get(series.id) ?? null;
     lastStates.set(series.id, st);
+    checkSounds(series.id, st, active, false);
     return st;
   } catch {
     return lastStates.get(series.id) ?? null;
