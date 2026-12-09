@@ -1,10 +1,18 @@
 const { WORKER_URL, POLL_MS } = window.CONFIG;
 const DETAIL_POLL_MS = window.CONFIG.DETAIL_POLL_MS ?? 10000;
 const Q = window.QUERIES;
+// Riot Open Access allows 120 requests per series per hour, so poll an open match at most once a minute.
+const VALORANT_DETAIL_POLL_MS = Math.max(DETAIL_POLL_MS, 60000);
 const GAMES = {
   dota2: /\bdota\s?2\b|defense of the ancients 2/i,
   cs2: /\bcs\s?2\b|counter-?strike\s?2/i,
+  valorant: /\bvalorant\b/i,
 };
+
+// Valorant data comes from Riot Open Access, which uses its own key. The Worker serves it
+// under /riot/*; everything else uses the GRID key.
+const apiPath = (game, p) => (game === "valorant" ? "/riot" : "") + p;
+const roundBased = (game) => game === "cs2" || game === "valorant";
 let active = "dota2";
 let timer;
 let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central Data
@@ -133,7 +141,7 @@ const lastDetail = new Map(); // last good state per series, shown if a refresh 
 
 const fmt = (v) => (v == null ? "–" : String(v));
 
-const TEXT_COLS = new Set(["Player", "Hero", "Status"]);
+const TEXT_COLS = new Set(["Player", "Hero", "Agent", "Status"]);
 
 function table(headers, rows) {
   const t = el("table", "stats");
@@ -158,8 +166,9 @@ function roundsOf(g) {
   return segs.some((s) => /round/i.test(s.type ?? "")) ? segs.filter((s) => /round/i.test(s.type ?? "")) : segs;
 }
 
-// First bloods (rounds where the player's firstKill is true) and AWP kills, summed over games.
-function cs2Extras(games) {
+// First bloods (rounds where the player's firstKill is true) and big-sniper kills (AWP in
+// CS2, Operator in Valorant), summed over games.
+function roundExtras(games, sniper) {
   const out = new Map();
   const slot = (id) => out.get(id) ?? out.set(id, { fb: 0, awp: 0 }).get(id);
   for (const g of games) {
@@ -168,7 +177,7 @@ function cs2Extras(games) {
     }
     for (const t of g.teams ?? []) {
       for (const p of t.players ?? []) {
-        const n = (p.weaponKills ?? []).filter((w) => /awp/i.test(w.weaponName ?? "")).reduce((a, w) => a + (w.count ?? 0), 0);
+        const n = (p.weaponKills ?? []).filter((w) => sniper.test(w.weaponName ?? "")).reduce((a, w) => a + (w.count ?? 0), 0);
         if (n) slot(p.id).awp += n;
       }
     }
@@ -214,8 +223,22 @@ function comboTeams(games) {
   return [...teams.values()].map((t) => ({ ...t, players: [...t.players.values()] }));
 }
 
+const agentName = (p) => (p.character?.name ? p.character.name.charAt(0).toUpperCase() + p.character.name.slice(1) : null);
+
+// Valorant tables. GRID's headshots count is headshot hits (it can exceed kills), so it is
+// left out rather than shown as a kills(headshots) pair.
+function valorantTable(view, sorted) {
+  if (view === "combo") return table(["Player", "K", "D", "A", "DMG", "FB", "OP"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]));
+  if (view === "total") return table(["Player", "K", "D", "A", "FB", "OP"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]));
+  return table(
+    ["Player", "Agent", "K", "D", "A", "DMG", "FB", "OP", "Credits", "Loadout", "Status"],
+    sorted.map((p) => [p.name, agentName(p), p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, p.loadoutValue, healthText(p)])
+  );
+}
+
 function teamTable(game, view, players) {
   const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  if (game === "valorant") return valorantTable(view, sorted);
   if (view === "combo") {
     return game === "cs2"
       ? table(["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]))
@@ -337,13 +360,13 @@ function renderDetail(st) {
   });
   wrap.append(tabs);
   if (view !== "total" && view !== "combo" && st.games?.[view]) {
-    wrap.append(game === "cs2" ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
+    wrap.append(roundBased(game) ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
   }
 
   let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
-  if (game === "cs2") {
+  if (roundBased(game)) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
-    const ex = cs2Extras(src);
+    const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
   }
   const grid = el("div", "team-tables");
@@ -368,7 +391,7 @@ async function refreshDetail() {
   try {
     let st = detailCache.get(selected.series.id);
     if (!st) {
-      const d = await gql("/series-state", Q.seriesDetail, { id: selected.series.id });
+      const d = await gql(apiPath(selected.game, "/series-state"), Q.seriesDetail, { id: selected.series.id });
       st = d.seriesState;
       if (st?.finished) detailCache.set(selected.series.id, st);
     }
@@ -429,7 +452,7 @@ async function stateFor(series, now, budget) {
   if (budget.left <= 0) return lastStates.get(series.id) ?? null;
   budget.left--;
   try {
-    const d = await gql("/series-state", Q.seriesState, { id: series.id });
+    const d = await gql(apiPath(active, "/series-state"), Q.seriesState, { id: series.id });
     const st = d.seriesState;
     if (st?.finished) finishedStates.set(series.id, st);
     // A missing state mid-match (e.g. between maps) must not make a live match vanish.
@@ -453,7 +476,7 @@ async function refresh() {
     const now = Date.now();
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
-    const data = await gql("/central-data", Q.seriesList, {
+    const data = await gql(apiPath(active, "/central-data"), Q.seriesList, {
       titleId: ids[active],
       from: midnight.toISOString(),
       to: new Date(now + 24 * 3600e3).toISOString(),
@@ -484,7 +507,7 @@ async function refresh() {
 function start() {
   clearInterval(timer);
   refresh();
-  timer = setInterval(() => { if (!document.hidden) refresh(); }, selected ? DETAIL_POLL_MS : POLL_MS);
+  timer = setInterval(() => { if (!document.hidden) refresh(); }, selected ? (selected.game === "valorant" ? VALORANT_DETAIL_POLL_MS : DETAIL_POLL_MS) : POLL_MS);
 }
 
 document.querySelectorAll("button[data-game]").forEach((b) =>

@@ -109,6 +109,14 @@ window.QUERIES = {
                 headshots
                 weaponKills { weaponName count }
               }
+              ... on GamePlayerStateValorant {
+                alive
+                currentHealth
+                currentArmor
+                damageDealt
+                loadoutValue
+                weaponKills { weaponName count }
+              }
               ... on GamePlayerStateDota {
                 alive
                 currentHealth
