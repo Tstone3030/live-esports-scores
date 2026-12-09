@@ -707,16 +707,19 @@ function checkSounds(seriesId, st, game) {
 
 const finishedStates = new Map(); // finished series never change; fetch once
 const lastStates = new Map(); // last known state per series, used when a fetch fails
+const noFeed = new Map(); // series id -> when GRID last answered with no state at all (no data feed)
+const NO_FEED_RECHECK_MS = 5 * 60e3;
 
 function statusOf(series, state, now) {
   if (state?.finished) return "final";
   if (state?.started) return "live";
   const due = new Date(series.startTimeScheduled).getTime();
   if (due > now) return "upcoming";
-  // GRID answered but never started the series, and it is well past its slot: it was probably
-  // postponed, moved or isn't covered. Keep it out of "Starting soon". An unanswered fetch
-  // (state null) stays "live?" because we can't tell yet.
-  return state && now - due > OVERDUE_MS ? "late" : "live?";
+  // Well past its slot and GRID either never started it or has no state for it at all (e.g. the
+  // series isn't covered or was moved): keep it out of "Starting soon". A failed fetch stays
+  // "live?" because we can't tell yet.
+  const answered = state ? !state.started : noFeed.has(series.id);
+  return answered && now - due > OVERDUE_MS ? "late" : "live?";
 }
 
 // GRID rate-limits per key (20-40 requests/min by default), so cap new fetches per refresh
@@ -735,6 +738,9 @@ async function stateFor(series, now, budget) {
   if (finishedStates.has(series.id)) return finishedStates.get(series.id);
   // Don't query series that start more than 15 minutes from now; they have no state yet.
   if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return null;
+  // A series GRID has no state for stays that way; recheck it only every few minutes.
+  const missed = noFeed.get(series.id);
+  if (missed && now - missed < NO_FEED_RECHECK_MS) return null;
   if (budget.left <= 0) return lastStates.get(series.id) ?? null;
   budget.left--;
   try {
@@ -742,7 +748,11 @@ async function stateFor(series, now, budget) {
     const st = d.seriesState;
     if (st?.finished) finishedStates.set(series.id, st);
     // A missing state mid-match (e.g. between maps) must not make a live match vanish.
-    if (!st) return lastStates.get(series.id) ?? null;
+    if (!st) {
+      if (!lastStates.has(series.id)) noFeed.set(series.id, now);
+      return lastStates.get(series.id) ?? null;
+    }
+    noFeed.delete(series.id);
     lastStates.set(series.id, st);
     return st;
   } catch {
