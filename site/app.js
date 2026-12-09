@@ -92,9 +92,20 @@ function teamLabel(series, team, tag = "span") {
   return wrap;
 }
 
+// "Starts in 25 min · 3:00 PM", "Due now · 3:00 PM", or a full date for later days.
+function startLabel(ts, now) {
+  const d = new Date(ts);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const mins = Math.round((d - now) / 60000);
+  if (mins <= 0) return `Due now · ${time}`;
+  if (mins < 60) return `Starts in ${mins} min · ${time}`;
+  if (mins < 24 * 60) return `Starts in ${Math.floor(mins / 60)}h ${mins % 60}m · ${time}`;
+  return `Scheduled · ${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
+}
+
 function card(series, state, onOpen) {
   const c = el("article", "card");
-  c.append(el("div", "meta", [series.tournament?.nameShortened, series.format?.nameShortened].filter(Boolean).join(" · ")));
+  c.append(el("div", "meta", [tournamentOf(series), series.format?.nameShortened].filter(Boolean).join(" · ")));
 
   const teams = state?.teams?.length
     ? state.teams
@@ -109,7 +120,7 @@ function card(series, state, onOpen) {
   if (state?.finished) status = "Final";
   else if (state?.started) status = "Live";
   const s = el("div", "status " + status.toLowerCase(), status);
-  if (status === "Scheduled") s.textContent += " · " + new Date(series.startTimeScheduled).toLocaleString();
+  if (status === "Scheduled") s.textContent = startLabel(series.startTimeScheduled, Date.now());
   c.append(s);
 
   (state?.games ?? []).filter((g) => g.started).forEach((g, i) => {
@@ -133,6 +144,94 @@ function card(series, state, onOpen) {
   }
   return c;
 }
+
+const tournamentOf = (s) => s.tournament?.nameShortened || s.tournament?.name || null;
+
+// ---- Match list: sections by time, with tournament and team filters ----
+const listFilter = { tournament: "", q: "" };
+let lastRows = []; // [{ s, st, k }] from the latest refresh
+let showFinished = false;
+try { showFinished = localStorage.getItem("list.showFinished") === "1"; } catch { /* storage may be blocked */ }
+
+const SOON_MS = 3 * 3600e3; // matches starting within 3 hours (or already due) are "Starting soon"
+
+function sectionsFor(rows, now) {
+  const t = (r) => new Date(r.s.startTimeScheduled).getTime();
+  const byTime = (a, b) => t(a) - t(b);
+  const live = rows.filter((r) => r.k === "live").sort(byTime);
+  const open = rows.filter((r) => r.k === "live?" || r.k === "upcoming");
+  const soon = open.filter((r) => t(r) <= now + SOON_MS).sort(byTime);
+  const later = open.filter((r) => t(r) > now + SOON_MS).sort(byTime);
+  const done = rows.filter((r) => r.k === "final").sort((a, b) => t(b) - t(a));
+  return [
+    { key: "live", title: "Live now", rows: live },
+    { key: "soon", title: "Starting soon", rows: soon },
+    { key: "later", title: "Later", rows: later },
+    { key: "done", title: "Finished", rows: done },
+  ];
+}
+
+function syncToolbar() {
+  const bar = $("#toolbar");
+  if (!bar) return;
+  bar.hidden = !!selected || !lastRows.length;
+  const sel = $("#f-tournament");
+  const names = [...new Set(lastRows.map((r) => tournamentOf(r.s)).filter(Boolean))].sort();
+  if (listFilter.tournament && !names.includes(listFilter.tournament)) listFilter.tournament = "";
+  // Rebuild only when the list of tournaments changed, so an open dropdown isn't closed by a refresh.
+  const sig = names.join("\u0000");
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.replaceChildren(new Option("All tournaments", ""), ...names.map((n) => new Option(n, n)));
+  }
+  sel.value = listFilter.tournament;
+}
+
+function renderRows() {
+  const list = $("#list");
+  if (selected) return;
+  if (!lastRows.length) {
+    list.replaceChildren(el("p", "empty", "No series today."));
+    return;
+  }
+  const now = Date.now();
+  const q = listFilter.q.trim().toLowerCase();
+  const rows = lastRows.filter((r) =>
+    (!listFilter.tournament || tournamentOf(r.s) === listFilter.tournament) &&
+    (!q || [...(r.s.teams ?? []).map((t) => t.baseInfo?.name), ...(r.st?.teams ?? []).map((t) => t.name)].some((n) => (n ?? "").toLowerCase().includes(q)))
+  );
+  const groups = sectionsFor(rows, now).filter((g) => g.rows.length);
+  if (!groups.length) {
+    list.replaceChildren(el("p", "empty", "No matches fit those filters."));
+    return;
+  }
+  list.replaceChildren(...groups.map((g) => {
+    const sec = el("section", "group " + g.key);
+    const collapsed = g.key === "done" && !showFinished;
+    const head = el(g.key === "done" ? "button" : "h2", "group-head");
+    head.append(el("span", "group-title", g.title), el("span", "group-count", String(g.rows.length)));
+    if (g.key === "done") {
+      head.type = "button";
+      head.setAttribute("aria-expanded", String(!collapsed));
+      head.append(el("span", "group-toggle", collapsed ? "Show" : "Hide"));
+      head.addEventListener("click", () => {
+        showFinished = !showFinished;
+        try { localStorage.setItem("list.showFinished", showFinished ? "1" : "0"); } catch { /* ignore */ }
+        renderRows();
+      });
+    }
+    sec.append(head);
+    if (!collapsed) {
+      const cards = el("div", "cards");
+      g.rows.forEach((r) => cards.append(card(r.s, r.st, openDetail)));
+      sec.append(cards);
+    }
+    return sec;
+  }));
+}
+
+$("#f-tournament")?.addEventListener("change", (e) => { listFilter.tournament = e.target.value; renderRows(); });
+$("#f-search")?.addEventListener("input", (e) => { listFilter.q = e.target.value; renderRows(); });
 
 // ---- Match detail: players and stats ----
 let selected = null; // { series, game, view }  view: "total" or a game index
@@ -416,11 +515,14 @@ async function refreshDetail() {
 
 function openDetail(series) {
   selected = { series, game: active, view: "total" };
+  syncToolbar();
   start();
 }
 
 function closeDetail() {
   selected = null;
+  syncToolbar();
+  renderRows();
   start();
 }
 
@@ -489,13 +591,9 @@ async function refresh() {
     const mostRecentFirst = [...series].sort((a, b) => wasLive(b) - wasLive(a) || new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
     await mapLimit(mostRecentFirst, CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
     const states = series.map((s) => stateById.get(s.id) ?? null);
-    const order = { live: 0, "live?": 1, upcoming: 1, final: 2 };
-    const rows = series
-      .map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }))
-      .sort((a, b) => order[a.k] - order[b.k] || (a.k === "final"
-        ? new Date(b.s.startTimeScheduled) - new Date(a.s.startTimeScheduled)
-        : new Date(a.s.startTimeScheduled) - new Date(b.s.startTimeScheduled)));
-    list.replaceChildren(...(rows.length ? rows.map((r) => card(r.s, r.st, openDetail)) : [el("p", "empty", "No series today.")]));
+    lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
+    syncToolbar();
+    renderRows();
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     // Keep the cards already on screen; the next poll retries.
@@ -514,6 +612,9 @@ document.querySelectorAll("button[data-game]").forEach((b) =>
   b.addEventListener("click", () => {
     active = b.dataset.game;
     selected = null;
+    lastRows = [];
+    listFilter.tournament = "";
+    syncToolbar();
     document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x === b));
     start();
   })
