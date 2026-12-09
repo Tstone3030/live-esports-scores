@@ -108,7 +108,7 @@ function startLabel(ts, now) {
   return `Scheduled · ${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
 }
 
-function card(series, state, onOpen) {
+function card(series, state, onOpen, pending = false) {
   const c = el("article", "card");
   c.append(el("div", "meta", [tournamentOf(series), series.format?.nameShortened].filter(Boolean).join(" · ")));
 
@@ -125,7 +125,7 @@ function card(series, state, onOpen) {
   if (state?.finished) status = "Final";
   else if (state?.started) status = "Live";
   const s = el("div", "status " + status.toLowerCase(), status);
-  if (status === "Scheduled") s.textContent = startLabel(series.startTimeScheduled, Date.now());
+  if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
   c.append(s);
 
   (state?.games ?? []).filter((g) => g.started).forEach((g, i) => {
@@ -251,7 +251,7 @@ function renderRows() {
     sec.append(head);
     if (!collapsed) {
       const cards = el("div", "cards");
-      g.rows.forEach((r) => cards.append(card(r.s, r.st, openDetail)));
+      g.rows.forEach((r) => cards.append(card(r.s, r.st, openDetail, r.k === "live?" && !r.st && !noFeed.has(r.s.id) && new Date(r.s.startTimeScheduled) < now - 15 * 60e3)));
       sec.append(cards);
     }
     return sec;
@@ -705,7 +705,20 @@ function checkSounds(seriesId, st, game) {
   else if (rounds != null && prev.rounds != null && rounds > prev.rounds) window.SOUND.pop();
 }
 
-const finishedStates = new Map(); // finished series never change; fetch once
+// Finished series never change, so fetch each once and remember it across page loads. Without
+// this, every refresh starts cold and the 8-request budget below leaves most finished matches
+// showing as "no data" for a few polls.
+const FINISHED_KEY = "finishedStates.v1";
+const FINISHED_MAX = 300;
+const finishedStates = new Map();
+try {
+  for (const [id, st] of Object.entries(JSON.parse(localStorage.getItem(FINISHED_KEY) || "{}"))) finishedStates.set(id, st);
+} catch { /* storage may be blocked or corrupt */ }
+function rememberFinished(id, st) {
+  finishedStates.set(id, st);
+  while (finishedStates.size > FINISHED_MAX) finishedStates.delete(finishedStates.keys().next().value);
+  try { localStorage.setItem(FINISHED_KEY, JSON.stringify(Object.fromEntries(finishedStates))); } catch { /* full or blocked */ }
+}
 const lastStates = new Map(); // last known state per series, used when a fetch fails
 const noFeed = new Map(); // series id -> when GRID last answered with no state at all (no data feed)
 const NO_FEED_RECHECK_MS = 5 * 60e3;
@@ -746,7 +759,7 @@ async function stateFor(series, now, budget) {
   try {
     const d = await gql(apiPath(active, "/series-state"), Q.seriesState, { id: series.id });
     const st = d.seriesState;
-    if (st?.finished) finishedStates.set(series.id, st);
+    if (st?.finished) rememberFinished(series.id, st);
     // A missing state mid-match (e.g. between maps) must not make a live match vanish.
     if (!st) {
       if (!lastStates.has(series.id)) noFeed.set(series.id, now);
