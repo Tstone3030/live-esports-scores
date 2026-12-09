@@ -97,6 +97,11 @@ function startLabel(ts, now) {
   const d = new Date(ts);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const mins = Math.round((d - now) / 60000);
+  if (mins < -15) {
+    const late = -mins;
+    const ago = late < 60 ? `${late}m` : `${Math.floor(late / 60)}h ${late % 60}m`;
+    return `Was due ${time} · ${ago} ago, no data yet`;
+  }
   if (mins <= 0) return `Due now · ${time}`;
   if (mins < 60) return `Starts in ${mins} min · ${time}`;
   if (mins < 24 * 60) return `Starts in ${Math.floor(mins / 60)}h ${mins % 60}m · ${time}`;
@@ -172,12 +177,14 @@ let showFinished = false;
 try { showFinished = localStorage.getItem("list.showFinished") === "1"; } catch { /* storage may be blocked */ }
 
 const SOON_MS = 3 * 3600e3; // matches starting within 3 hours (or already due) are "Starting soon"
+const OVERDUE_MS = 2 * 3600e3; // past their start time by this much with no data from GRID: "Overdue"
 
 function sectionsFor(rows, now) {
   const t = (r) => new Date(r.s.startTimeScheduled).getTime();
   const byTime = (a, b) => t(a) - t(b);
   const live = rows.filter((r) => r.k === "live").sort(byTime);
   const open = rows.filter((r) => r.k === "live?" || r.k === "upcoming");
+  const late = rows.filter((r) => r.k === "late").sort((a, b) => t(b) - t(a));
   const soon = open.filter((r) => t(r) <= now + SOON_MS).sort(byTime);
   const later = open.filter((r) => t(r) > now + SOON_MS).sort(byTime);
   const done = rows.filter((r) => r.k === "final").sort((a, b) => t(b) - t(a));
@@ -185,6 +192,7 @@ function sectionsFor(rows, now) {
     { key: "live", title: "Live now", rows: live },
     { key: "soon", title: "Starting soon", rows: soon },
     { key: "later", title: "Later", rows: later },
+    { key: "late", title: "Overdue · no data from GRID yet", rows: late },
     { key: "done", title: "Finished", rows: done },
   ];
 }
@@ -703,7 +711,12 @@ const lastStates = new Map(); // last known state per series, used when a fetch 
 function statusOf(series, state, now) {
   if (state?.finished) return "final";
   if (state?.started) return "live";
-  return new Date(series.startTimeScheduled).getTime() <= now ? "live?" : "upcoming";
+  const due = new Date(series.startTimeScheduled).getTime();
+  if (due > now) return "upcoming";
+  // GRID answered but never started the series, and it is well past its slot: it was probably
+  // postponed, moved or isn't covered. Keep it out of "Starting soon". An unanswered fetch
+  // (state null) stays "live?" because we can't tell yet.
+  return state && now - due > OVERDUE_MS ? "late" : "live?";
 }
 
 // GRID rate-limits per key (20-40 requests/min by default), so cap new fetches per refresh
