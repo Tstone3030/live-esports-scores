@@ -1,5 +1,9 @@
 :root { --bg:#0f1115; --fg:#e8eaf0; --card:#1a1d25; --muted:#8b93a7; --accent:#4f8cff; --live:#ff4d4f; --win:#3ecf8e; }
-@media (prefers-color-scheme: light) { :root { --bg:#f5f6f8; --fg:#14161c; --card:#fff; --muted:#5b6275; } }
+/* Dark is the base. Light follows the system setting unless the user picked a theme with the toggle. */
+:root { color-scheme: dark; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { color-scheme: light; --bg:#f5f6f8; --fg:#14161c; --card:#fff; --muted:#5b6275; } }
+:root[data-theme="light"] { color-scheme: light; --bg:#f5f6f8; --fg:#14161c; --card:#fff; --muted:#5b6275; }
+:root[data-theme="dark"] { color-scheme: dark; --bg:#0f1115; --fg:#e8eaf0; --card:#1a1d25; --muted:#8b93a7; }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.4 system-ui, sans-serif; }
 header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; padding:16px; }
@@ -119,3 +123,7 @@ body.dragging .frame iframe { pointer-events:none; }
   .streams:fullscreen { overflow:auto; }
   .toast { left:12px; max-width:calc(100vw - 24px); }
 }
+
+/* Day / night toggle */
+.theme-toggle { margin-left:auto; align-self:center; background:none; color:var(--fg); border:1px solid var(--muted); border-radius:999px; padding:5px 12px; cursor:pointer; font:inherit; font-size:.85rem; }
+.theme-toggle:hover, .theme-toggle:focus-visible { background:var(--card); }
