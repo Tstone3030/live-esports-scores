@@ -344,41 +344,73 @@ function comboTeams(games) {
 
 const agentName = (p) => (p.character?.name ? p.character.name.charAt(0).toUpperCase() + p.character.name.slice(1) : null);
 
-// Valorant tables. GRID's headshots count is headshot hits (it can exceed kills), so it is
-// left out rather than shown as a kills(headshots) pair.
-function valorantTable(view, sorted) {
-  if (view === "combo") return table(["Player", "K", "D", "A", "DMG", "FB", "OP"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]));
-  if (view === "total") return table(["Player", "K", "D", "A", "FB", "OP"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]));
-  return table(
-    ["Player", "Agent", "K", "D", "A", "DMG", "FB", "OP", "Credits", "Loadout", "Status"],
-    sorted.map((p) => [p.name, agentName(p), p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, p.loadoutValue, healthText(p)])
-  );
-}
-
-function teamTable(game, view, players) {
+// Column headers and rows for one team's players, by game and tab. Valorant's headshot count
+// is headshot hits (it can exceed kills), so it is left out rather than shown as a pair.
+function teamData(game, view, players) {
   const sorted = [...(players ?? [])].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
-  if (game === "valorant") return valorantTable(view, sorted);
+  if (game === "valorant") {
+    if (view === "combo") return { headers: ["Player", "K", "D", "A", "DMG", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) };
+    if (view === "total") return { headers: ["Player", "K", "D", "A", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]) };
+    return {
+      headers: ["Player", "Agent", "K", "D", "A", "DMG", "FB", "OP", "Credits", "Loadout", "Status"],
+      rows: sorted.map((p) => [p.name, agentName(p), p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, p.loadoutValue, healthText(p)]),
+    };
+  }
   if (view === "combo") {
     return game === "cs2"
-      ? table(["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]))
-      : table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
+      ? { headers: ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP"], rows: sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) }
+      : { headers: ["Player", "K", "D", "A"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]) };
   }
   if (view === "total") {
-    if (game === "cs2") {
-      return table(["Player", "K(HS)", "D", "A", "FB", "AWP"], sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.fb, p.awp]));
-    }
-    return table(["Player", "K", "D", "A"], sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]));
+    return game === "cs2"
+      ? { headers: ["Player", "K(HS)", "D", "A", "FB", "AWP"], rows: sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.fb, p.awp]) }
+      : { headers: ["Player", "K", "D", "A"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven]) };
   }
   if (game === "cs2") {
-    return table(
-      ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP", "Money", "Status"],
-      sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, healthText(p)])
-    );
+    return {
+      headers: ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP", "Money", "Status"],
+      rows: sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, healthText(p)]),
+    };
   }
-  return table(
-    ["Player", "Hero", "K", "D", "A", "Net worth", "XP", "Status"],
-    sorted.map((p) => [p.name, p.character?.name, p.kills, p.deaths, p.killAssistsGiven, p.netWorth, p.experiencePoints, healthText(p)])
-  );
+  return {
+    headers: ["Player", "Hero", "K", "D", "A", "Net worth", "XP", "Status"],
+    rows: sorted.map((p) => [p.name, p.character?.name, p.kills, p.deaths, p.killAssistsGiven, p.netWorth, p.experiencePoints, healthText(p)]),
+  };
+}
+
+// One compact boxscore: a single table with shared column headers and a header row per team,
+// so both teams line up and the whole thing fits in one screenshot.
+function boxscore(game, view, teams, series) {
+  const data = (teams ?? []).map((t) => ({ t, d: teamData(game, view, t.players) }));
+  const headers = data[0]?.d.headers ?? [];
+  const cls = headers.map((h) => (TEXT_COLS.has(h) ? "txt" : "num"));
+  const tbl = el("table", "stats box");
+  const head = el("tr");
+  headers.forEach((h, i) => head.append(el("th", cls[i], h)));
+  const thead = el("thead");
+  thead.append(head);
+  tbl.append(thead);
+  data.forEach(({ t, d }, ti) => {
+    const body = el("tbody", "team-" + (ti % 2 ? "b" : "a") + (t.won ? " won" : ""));
+    const tr = el("tr", "team-row");
+    const td = el("td");
+    td.colSpan = headers.length;
+    const line = el("div", "team-line");
+    line.append(teamLabel(series, t));
+    if (t.score != null) line.append(el("span", "team-score", String(t.score)));
+    td.append(line);
+    tr.append(td);
+    body.append(tr);
+    d.rows.forEach((r) => {
+      const row = el("tr");
+      r.forEach((c, i) => row.append(el("td", cls[i], fmt(c))));
+      body.append(row);
+    });
+    tbl.append(body);
+  });
+  const box = el("div", "boxscore");
+  box.append(tbl);
+  return box;
 }
 
 // CS2 round tracker. Rounds are the game's "segments"; wins are counted from finished
@@ -444,6 +476,27 @@ function dotaBanner(g, index) {
   return banner;
 }
 
+// Series scoreboard: teams on either side of the maps-won score, with the tournament and status.
+function scoreboard(st, series) {
+  const [a, b] = st.teams ?? [];
+  const label = st.finished ? "Final" : st.started ? "Live" : "Scheduled";
+  const box = el("div", "scoreboard");
+  const side = (t, cls) => {
+    const d = el("div", "sb-team " + cls + (t?.won ? " won" : ""));
+    if (t) d.append(teamLabel(series, t));
+    return d;
+  };
+  const mid = el("div", "sb-mid");
+  const score = el("div", "sb-score");
+  score.append(el("span", a?.won ? "won" : "", fmt(a?.score)), el("span", "sb-dash", "–"), el("span", b?.won ? "won" : "", fmt(b?.score)));
+  const chip = el("span", "chip " + label.toLowerCase(), label);
+  const sub = el("div", "sb-sub");
+  sub.append(chip, document.createTextNode([tournamentOf(series), st.format].filter(Boolean).join(" · ")));
+  mid.append(score, sub);
+  box.append(side(a, "left"), mid, side(b, "right"));
+  return box;
+}
+
 function renderDetail(st) {
   const { game, view } = selected;
   const wrap = el("section", "detail");
@@ -452,15 +505,7 @@ function renderDetail(st) {
   back.addEventListener("click", closeDetail);
   wrap.append(back);
 
-  const head = el("div", "detail-head");
-  (st.teams ?? []).forEach((t) => {
-    const row = el("div", "team" + (t.won ? " won" : ""));
-    row.append(teamLabel(selected.series, t), el("span", "score", fmt(t.score)));
-    head.append(row);
-  });
-  const label = st.finished ? "Final" : st.started ? "Live" : "Scheduled";
-  head.append(el("div", "status " + label.toLowerCase(), `${label}${st.format ? " · " + st.format : ""}`));
-  wrap.append(head);
+  wrap.append(scoreboard(st, selected.series));
 
   const tabs = el("div", "tabs");
   const addTab = (key, text) => {
@@ -488,15 +533,7 @@ function renderDetail(st) {
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
   }
-  const grid = el("div", "team-tables");
-  (teams ?? []).forEach((t) => {
-    const box = el("div", "team-box");
-    const h = el("h3");
-    h.append(teamLabel(selected.series, t));
-    box.append(h, teamTable(game, view, t.players));
-    grid.append(box);
-  });
-  wrap.append(grid);
+  wrap.append(boxscore(game, view, teams, selected.series));
   if (st.updatedAt) {
     const foot = el("div", "status", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
     if (!st.finished) foot.append(document.createTextNode(" · "), tickSpan((Date.now() - Date.parse(st.updatedAt)) / 1000, 1, "age"));

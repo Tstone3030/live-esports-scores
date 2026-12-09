@@ -145,3 +145,50 @@ button.group-head { background:none; border:0; cursor:pointer; font:inherit; fon
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
 .sound-toggle[hidden] { display:none; }
 .topnav .sound-toggle:not([hidden]) + .theme-toggle { margin-left:8px; }
+
+/* Match view: scoreboard, tabs and one compact boxscore (screenshot friendly) */
+.detail { max-width:1080px; margin:0 auto; width:100%; }
+.back { padding:2px 0 6px; font-size:.9rem; }
+.scoreboard { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:16px; background:var(--card); border-radius:14px; padding:16px 22px; margin:4px 0 10px; border:1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+.sb-team { display:flex; font-size:1.2rem; font-weight:700; min-width:0; }
+.sb-team.left { justify-content:flex-start; }
+.sb-team.right { justify-content:flex-end; text-align:right; }
+.sb-team .name { gap:12px; }
+.sb-team.right .name { flex-direction:row-reverse; }
+.sb-team .logo { width:40px; height:40px; }
+.sb-team:not(.won) .name { opacity:.8; }
+.sb-mid { text-align:center; }
+.sb-score { font-size:2.4rem; font-weight:800; line-height:1; letter-spacing:.02em; font-variant-numeric:tabular-nums; display:flex; gap:12px; justify-content:center; align-items:baseline; }
+.sb-score .won { color:var(--win); }
+.sb-dash { color:var(--muted); font-weight:400; }
+.sb-sub { margin-top:8px; font-size:.78rem; color:var(--muted); display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; }
+.chip { border-radius:999px; padding:1px 9px; font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; background:color-mix(in srgb, var(--muted) 25%, transparent); color:var(--fg); }
+.chip.live { background:var(--live); color:#fff; }
+.chip.final { background:color-mix(in srgb, var(--win) 22%, transparent); color:var(--win); }
+.tabs { gap:2px; margin:0 0 8px; border-bottom:1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
+.tabs button { background:none; border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 12px; margin-bottom:-1px; color:var(--muted); font:inherit; font-size:.88rem; font-weight:600; cursor:pointer; }
+.tabs button:hover { color:var(--fg); }
+.tabs button.on { background:none; color:var(--fg); border-bottom-color:var(--accent); }
+.detail .round-banner { border-radius:10px; padding:7px 14px; margin-bottom:8px; gap:4px 18px; }
+.boxscore { background:var(--card); border-radius:14px; overflow-x:auto; border:1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+table.stats.box { font-size:.88rem; }
+table.stats.box th, table.stats.box td { padding:5px 10px; }
+table.stats.box thead th { font-size:.68rem; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); border-bottom:0; padding-top:10px; position:sticky; top:0; background:var(--card); }
+table.stats.box tbody tr:not(.team-row):nth-child(even) td { background:color-mix(in srgb, var(--fg) 4%, transparent); }
+table.stats.box tbody tr:not(.team-row):hover td { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+table.stats.box td.txt:first-child { font-weight:600; }
+table.stats.box td.num { color:color-mix(in srgb, var(--fg) 92%, transparent); }
+.team-row td { padding:0; }
+.team-line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 10px; margin-top:6px; background:color-mix(in srgb, var(--accent) 14%, transparent); border-left:3px solid var(--accent); font-weight:700; }
+tbody.team-b .team-line { background:color-mix(in srgb, var(--live) 11%, transparent); border-left-color:var(--live); }
+.team-line .logo { width:20px; height:20px; }
+.team-score { font-variant-numeric:tabular-nums; font-size:1rem; }
+tbody.won .team-score { color:var(--win); }
+@media (max-width:700px) {
+  .scoreboard { grid-template-columns:1fr; gap:8px; padding:12px 14px; text-align:center; }
+  .sb-team, .sb-team.right { justify-content:center; text-align:center; }
+  .sb-team.right .name { flex-direction:row; }
+  .sb-score { font-size:2rem; }
+  table.stats.box th, table.stats.box td { padding:5px 7px; }
+}
+table.stats.box td.txt:not(:first-child), table.stats.box th.txt:not(:first-child) { width:1%; padding-right:18px; }
