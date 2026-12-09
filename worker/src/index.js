@@ -1,5 +1,5 @@
 // Cloudflare Worker: thin, read-only proxy in front of GRID's GraphQL APIs.
-// Keeps GRID_API_KEY server-side so it never ships to the browser.
+// Keeps GRID_API_KEY (and RIOT_API_KEY for /riot/* paths) server-side so they never ship to the browser.
 
 const UPSTREAMS = {
   // Verified (GRID help center, and introspection through this proxy).
@@ -7,6 +7,11 @@ const UPSTREAMS = {
   // Central Data (verified via introspection through this proxy).
   "/central-data": "https://api-op.grid.gg/central-data/graphql",
 };
+
+// Riot Open Access uses its own key. Same upstream hosts (per GRID's Riot page; not yet
+// confirmed against a live Riot key), reached under a /riot prefix so the two products
+// never share a key or a cache entry.
+const RIOT_PREFIX = "/riot";
 
 const MAX_BODY_BYTES = 20_000;
 
@@ -37,8 +42,15 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     if (request.method !== "POST") return new Response("POST only", { status: 405, headers });
 
-    const upstream = UPSTREAMS[new URL(request.url).pathname];
+    let path = new URL(request.url).pathname;
+    const riot = path.startsWith(RIOT_PREFIX + "/");
+    if (riot) path = path.slice(RIOT_PREFIX.length);
+    const upstream = UPSTREAMS[path];
     if (!upstream) return new Response("Not found", { status: 404, headers });
+    const apiKey = riot ? env.RIOT_API_KEY : env.GRID_API_KEY;
+    if (!apiKey) {
+      return new Response(`${riot ? "RIOT_API_KEY" : "GRID_API_KEY"} is not set on the Worker`, { status: 503, headers });
+    }
 
     const origin = request.headers.get("Origin");
     if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
@@ -63,7 +75,7 @@ export default {
 
     const res = await fetch(upstream, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": env.GRID_API_KEY },
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey },
       body,
     });
     // GRID rate-limits per key (20-40 requests/min by default), so cache by how often

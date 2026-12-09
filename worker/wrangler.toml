@@ -7,3 +7,4 @@ compatibility_date = "2024-11-01"
 ALLOWED_ORIGIN = "https://tstone3030.github.io"
 
 # Secret (not stored here):  npx wrangler secret put GRID_API_KEY
+# Secret (not stored here):  npx wrangler secret put RIOT_API_KEY   (used for /riot/* paths)
