@@ -125,8 +125,8 @@ function card(series, state, onOpen) {
 
   (state?.games ?? []).filter((g) => g.started).forEach((g, i) => {
     const line = (g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ");
-    const where = g.map?.name ? ` (${g.map.name})` : "";
-    c.append(el("div", "game", `Game ${i + 1}${where}: ${line}${g.finished ? "" : " • in progress"}`));
+    const where = mapLabel(g) ? ` (${mapLabel(g).slice(3)})` : "";
+    c.append(el("div", "game", `Map ${i + 1}${where}: ${line}${g.finished ? "" : " • in progress"}`));
   });
 
   if (onOpen && (state?.started || state?.finished)) {
@@ -481,18 +481,21 @@ function fmtClock(secs) {
 // Dota 2 scoreboard: team kills, plus the in-game clock when GRID sends one.
 function dotaBanner(g, index) {
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
-  banner.append(labelWithClock(`${g.finished ? "Final" : "Live"} · Game ${index + 1}`, g.finished ? null : g.clock));
+  banner.append(labelWithClock(`${g.finished ? "Final" : "Live"} · Map ${index + 1}`, g.finished ? null : g.clock));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${a.kills ?? a.score ?? 0} – ${b.kills ?? b.score ?? 0} ${b.name}`));
   return banner;
 }
+
+// " · haven" after "Map 1". Dota 2 has a single map, whose name only repeats the game's title.
+const mapLabel = (g) => (g?.map?.name && !/defense of the ancients|dota/i.test(g.map.name) ? " · " + g.map.name : "");
 
 // Which tab is showing, as a caption that also appears in the saved image.
 function viewLabel(st, view) {
   const g = typeof view === "number" ? st.games?.[view] : null;
   const text = view === "total" ? "Series total"
     : view === "combo" ? `Maps 1-${comboGames(st).length}`
-    : `Game ${view + 1}${g?.map?.name ? " · " + g.map.name : ""}`;
+    : `Map ${view + 1}${mapLabel(g)}`;
   return el("div", "view-label", text);
 }
 
@@ -524,7 +527,7 @@ function captureButtons(node, st, view) {
   };
   const fileName = () => {
     const names = (st.teams ?? []).map((t) => t.name).filter(Boolean).join(" vs ");
-    const part = view === "total" ? "series" : view === "combo" ? "maps" : `game-${view + 1}`;
+    const part = view === "total" ? "series" : view === "combo" ? "maps" : `map-${view + 1}`;
     return (`${names} ${part}`.trim() || "boxscore").replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-") + ".png";
   };
   const download = (blob) => {
@@ -610,7 +613,7 @@ function renderDetail(st) {
   const combo = comboGames(st);
   if (combo.length >= 2) addTab("combo", `Maps 1-${combo.length}${combo.length < comboCount(st) || combo.some((g) => !g.finished) ? " (so far)" : ""}`);
   (st.games ?? []).forEach((g, i) => {
-    if (g.started) addTab(i, `Game ${i + 1}${g.map?.name ? " · " + g.map.name : ""}${g.finished ? "" : " (live)"}`);
+    if (g.started) addTab(i, `Map ${i + 1}${mapLabel(g)}${g.finished ? "" : " (live)"}`);
   });
   tabs.append(captureButtons(cap, st, view));
   cap.append(tabs);
