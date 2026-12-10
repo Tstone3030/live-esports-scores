@@ -47,6 +47,13 @@
   // ---- Event store ----
   // events: key -> { label, grid: ms|null, od: ms|null, order }
   let events, logRows, timer, watching, teamNames, seen;
+  let kills; // { grid: Map(n -> [{total, t}]), od: Map(...) }  first time each total kill count was seen
+  let polls, lastPoll, maxGap, ticker;
+  function noteKills(source, n, total, t) {
+    const list = kills[source].get(n) ?? [];
+    if (!list.length || list[list.length - 1].total < total) list.push({ total, t });
+    kills[source].set(n, list);
+  }
   function record(source, key, label, order) {
     const e = events.get(key) ?? { label, grid: null, od: null, order };
     if (e[source] == null) {
@@ -83,7 +90,7 @@
       const total = sc.reduce((a, b) => a + b, 0);
       lines.push(`Map ${i + 1}: ${(g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}${g.finished ? " (final)" : " (live)"}`);
       record("grid", `m${n}-start`, `Map ${n} started`, n * 1000);
-      if (total > 0) record("grid", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total);
+      if (total > 0) { noteKills("grid", n, total, Date.now()); record("grid", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
       if (g.finished) record("grid", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
     });
     if (st.finished) record("grid", "series-end", "Series ended", 1e9);
@@ -116,7 +123,7 @@
       lines.push(`Map ${n} (match ${g.match_id}): <b>${g.team_name_radiant} ${g.radiant_score} – ${g.dire_score} ${g.team_name_dire}</b> · clock <b>${dur(Math.max(g.game_time, 0) * 1000)}</b>${ended ? " · ended" : ""}` +
         (age != null ? ` · feed row is <b>${dur(age)}</b> old` : ""));
       if (g.game_time > 0) record("od", `m${n}-start`, `Map ${n} started`, n * 1000);
-      if (total > 0) record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total);
+      if (total > 0) { noteKills("od", n, total, Date.now()); record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
       if (ended) record("od", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
     }
     $("od-now").innerHTML = lines.join("<br>");
@@ -126,13 +133,20 @@
   function render() {
     const rows = [...events.values()].sort((x, y) => x.order - y.order);
     const diffs = [];
+    for (const [n, g] of kills.grid) {
+      const o = kills.od.get(n);
+      if (!o?.length || !g.length) continue;
+      const from = Math.max(g[0].total, o[0].total) + 1; // counts both sources were still below when we joined
+      const to = Math.min(g[g.length - 1].total, o[o.length - 1].total);
+      const first = (list, k) => list.find((x) => x.total >= k)?.t;
+      for (let k = from; k <= to; k++) diffs.push(first(g, k) - first(o, k));
+    }
     $("summary").replaceChildren(...rows.map((e) => {
       const tr = document.createElement("tr");
       const cell = (txt, cls) => { const td = document.createElement("td"); td.textContent = txt; if (cls) td.className = cls; return td; };
       let diffTxt = "waiting…", cls = "";
       if (e.grid != null && e.od != null) {
         const d = e.grid - e.od; // positive: OpenDota saw it first
-        if (e.label.includes("total kills")) diffs.push(d);
         diffTxt = Math.abs(d) < 2000 ? "about the same" : d > 0 ? `OpenDota ${dur(d)} earlier` : `GRID ${dur(d)} earlier`;
         cls = d > 2000 ? "ahead" : d < -2000 ? "behind" : "";
       } else if (e.grid != null) diffTxt = "only GRID so far";
@@ -142,9 +156,9 @@
     }));
     if (diffs.length) {
       const s = [...diffs].sort((x, y) => x - y), med = s[Math.floor(s.length / 2)];
-      $("median").textContent = `${diffs.length} kill-score changes seen by both sources. Median: ` +
+      $("median").textContent = `${diffs.length} kill counts reached by both sources (counts both were already past when you joined are skipped). Median: ` +
         (Math.abs(med) < 2000 ? "about the same time." : med > 0 ? `OpenDota is ${dur(med)} ahead of GRID.` : `GRID is ${dur(med)} ahead of OpenDota.`) +
-        " (Resolution is limited by the 15-second polling.)";
+        ` Polled ${polls} times, longest gap between polls ${dur(maxGap)}. Resolution is about one poll interval.`;
     }
     $("log").replaceChildren(...[...logRows].reverse().map((r) => {
       const tr = document.createElement("tr");
@@ -154,27 +168,46 @@
   }
 
   async function tick() {
+    const nowT = Date.now();
+    if (lastPoll) maxGap = Math.max(maxGap, nowT - lastPoll);
+    lastPoll = nowT; polls++;
     const msgs = [];
     for (const [name, fn] of [["GRID", pollGrid], ["OpenDota", pollOpenDota]]) {
       try { await fn(); } catch (e) { msgs.push(`${name}: ${e.message}`); }
     }
-    $("status").textContent = (msgs.length ? msgs.join(" · ") + " · " : "") + "Last poll " + clock(Date.now());
+    $("status").textContent = (msgs.length ? msgs.join(" · ") + " · " : "") + `Last poll ${clock(Date.now())} · ${polls} polls · longest gap ${dur(maxGap)}`;
+    render();
   }
 
   function begin() {
     const id = ($("manual").value.trim() || $("pick").value).trim();
     if (!id) { $("status").textContent = "Choose a series or paste an id first."; return; }
     watching = id; events = new Map(); logRows = []; teamNames = null; gridMapOrdinal = undefined; odMaps.clear();
+    kills = { grid: new Map(), od: new Map() }; polls = 0; lastPoll = 0; maxGap = 0;
     const fromList = seriesList.find((s) => s.id === id);
     if (fromList) teamNames = (fromList.teams ?? []).map((t) => t.baseInfo?.name);
     $("go").disabled = true; $("stop").disabled = false;
     $("grid-now").textContent = "Polling…"; $("od-now").textContent = "Polling…";
     render(); tick();
+    startTicker();
+  }
+  // A timer inside a Web Worker keeps its pace when the tab is in the background; ordinary page
+  // timers get throttled or paused there. Falls back to setInterval if workers aren't available.
+  function startTicker() {
+    stopTicker();
+    try {
+      const src = `let id; onmessage = (e) => { clearInterval(id); if (e.data) id = setInterval(() => postMessage(1), e.data); };`;
+      ticker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      ticker.onmessage = () => tick();
+      ticker.postMessage(POLL_MS);
+    } catch { timer = setInterval(tick, POLL_MS); }
+  }
+  function stopTicker() {
     clearInterval(timer);
-    timer = setInterval(() => { if (!document.hidden) tick(); }, POLL_MS);
+    if (ticker) { ticker.postMessage(0); ticker.terminate(); ticker = null; }
   }
   function end() {
-    clearInterval(timer); $("go").disabled = false; $("stop").disabled = true;
+    stopTicker(); $("go").disabled = false; $("stop").disabled = true;
     $("status").textContent += " · Stopped.";
   }
 
@@ -188,6 +221,5 @@
     try { await navigator.clipboard.writeText(lines.join("\n")); $("status").textContent = "Copied results."; }
     catch { $("status").textContent = "Couldn't copy; select the table instead."; }
   };
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && watching && !$("stop").disabled) tick(); });
   loadList();
 })();
