@@ -66,11 +66,18 @@
     teamNames = teamNames ?? st.teams.map((t) => t.name);
     const age = st.updatedAt ? Date.now() - new Date(st.updatedAt).getTime() : null;
     const games = (st.games ?? []).filter((g) => g.started);
+    // Anchor map numbers to the map being played when we started watching. Maps already over by
+    // then are ignored (OpenDota's live feed no longer lists them), so a mid-series start still
+    // pairs the right maps. If every started map is over, the next map becomes number 1.
+    if (gridMapOrdinal === undefined) {
+      const firstOpen = games.findIndex((g) => !g.finished);
+      gridMapOrdinal = firstOpen >= 0 ? firstOpen : games.length;
+    }
     const lines = [`Series: <b>${st.teams.map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}</b> · started: <b>${st.started}</b> · finished: <b>${st.finished}</b>`,
       age != null ? `GRID <code>updatedAt</code> is <b>${dur(age)}</b> old` : ""];
     if (st.started) record("grid", "series-start", "Series started", 0);
     games.forEach((g, i) => {
-      gridMapOrdinal = gridMapOrdinal ?? i; // first game this session defines ordinal 1
+      if (i < gridMapOrdinal) return; // finished before we started watching
       const n = i - gridMapOrdinal + 1;
       const sc = (g.teams ?? []).map((t) => t.score ?? 0);
       const total = sc.reduce((a, b) => a + b, 0);
@@ -97,7 +104,11 @@
     if (!mine.length) { $("od-now").textContent = "No live OpenDota game for these teams (yet)."; return; }
     const lines = [];
     for (const g of mine) {
-      if (!odMaps.has(g.match_id)) odMaps.set(g.match_id, odMaps.size + 1);
+      // A map already ended when we first see it was played before we started watching.
+      if (!odMaps.has(g.match_id)) {
+        if (g.deactivate_time > 0) continue;
+        odMaps.set(g.match_id, odMaps.size + 1);
+      }
       const n = odMaps.get(g.match_id);
       const total = (g.radiant_score ?? 0) + (g.dire_score ?? 0);
       const age = g.last_update_time ? Date.now() - g.last_update_time * 1000 : null;
