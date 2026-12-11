@@ -35,7 +35,7 @@
     <p class="note">
       Watches one live Dota 2 series on GRID and OpenDota at the same time and records when each source first
       shows the map start, every kill-score change and the map end. Leave this tab open while the match plays; polling continues in the
-      background, but a window that stays visible gives the cleanest timing. Then read the summary. It polls GRID once every 15 seconds; close the main scores page
+      background, but a window that stays visible gives the cleanest timing. Then read the summary. It polls GRID once every 15 seconds (add <code>?poll=8000</code> to the page address for 8-second polling during a draft); close the main scores page
       while testing so GRID's request limit isn't shared.
     </p>
     <div class="row">
@@ -59,6 +59,9 @@
     <table><thead><tr><th>Event</th><th>GRID saw it</th><th>OpenDota saw it</th><th>Difference</th></tr></thead><tbody id="summary"></tbody></table>
     <h3>Median delay</h3>
     <div id="median">Waiting for matching events.</div>
+    <h3>Draft</h3>
+    <div id="draft-sum">Waiting for a draft. Start watching before the draft begins to see when each source first shows it.</div>
+    <table><thead><tr><th>Time</th><th>Source</th><th>What</th></tr></thead><tbody id="draft-log"></tbody></table>
     <h3>Raw log</h3>
     <table><thead><tr><th>Time</th><th>Source</th><th>Event</th></tr></thead><tbody id="log"></tbody></table>
   </main>

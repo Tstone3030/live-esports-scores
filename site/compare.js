@@ -22,6 +22,38 @@
     return json.data;
   }
 
+  // Series State for this page: scores plus each map's start time and draft (picks and bans).
+  const GRID_QUERY = `
+    query CompareState($id: ID!) {
+      seriesState(id: $id) {
+        id valid started finished updatedAt format
+        teams { id name score won }
+        games {
+          id started finished startedAt
+          teams { id name score won }
+          draftActions { id type sequenceNumber drafter { id type } draftable { id type name } }
+        }
+      }
+    }`;
+  const pretty = (n) => String(n ?? "?").replace(/\b\w/g, (c) => c.toUpperCase());
+  const heroes = new Map(); // OpenDota hero id -> display name
+  const heroName = (id) => heroes.get(id) ?? `hero #${id}`;
+  async function loadHeroes() {
+    try {
+      const r = await fetch("https://api.opendota.com/api/heroes");
+      if (r.ok) for (const h of await r.json()) heroes.set(h.id, h.localized_name);
+    } catch { /* hero ids are shown instead */ }
+  }
+  // Draft timeline and per-map facts
+  let draftLog, draftSeen, facts;
+  const fact = (n) => (facts[n] ??= { odHeroIds: new Set() });
+  function logDraft(source, key, text) {
+    if (draftSeen.has(key)) return;
+    draftSeen.add(key);
+    draftLog.push({ t: Date.now(), source: source === "grid" ? "GRID" : "OpenDota", text });
+    render();
+  }
+
   // ---- Series picker ----
   let seriesList = [];
   async function loadList() {
@@ -67,12 +99,12 @@
   // ---- GRID ----
   let gridMapOrdinal; // ordinal (this session) of each GRID game, by index in games[]
   async function pollGrid() {
-    const d = await gql("/series-state", QUERIES.seriesState, { id: watching });
+    const d = await gql("/series-state", GRID_QUERY, { id: watching });
     const st = d.seriesState;
     if (!st) { $("grid-now").textContent = "GRID has no state for this series yet."; return; }
     teamNames = teamNames ?? st.teams.map((t) => t.name);
     const age = st.updatedAt ? Date.now() - new Date(st.updatedAt).getTime() : null;
-    const games = (st.games ?? []).filter((g) => g.started);
+    const games = st.games ?? []; // includes a map still in its draft (not started yet)
     // Anchor map numbers to the map being played when we started watching. Maps already over by
     // then are ignored (OpenDota's live feed no longer lists them), so a mid-series start still
     // pairs the right maps. If every started map is over, the next map becomes number 1.
@@ -86,6 +118,17 @@
     games.forEach((g, i) => {
       if (i < gridMapOrdinal) return; // finished before we started watching
       const n = i - gridMapOrdinal + 1;
+      const f = fact(n);
+      if (g.startedAt && !f.gridStartedAt) f.gridStartedAt = new Date(g.startedAt).getTime();
+      const acts = g.draftActions ?? [];
+      f.gridDraftCount = acts.length;
+      for (const a of acts) {
+        const who = st.teams.find((t) => t.id === a.drafter?.id)?.name ?? a.drafter?.id ?? "?";
+        if (!f.gridFirstAction) f.gridFirstAction = Date.now();
+        logDraft("grid", `g${n}-d${a.sequenceNumber}`, `Map ${n} #${a.sequenceNumber}: ${who} ${a.type} ${pretty(a.draftable?.name)}`);
+      }
+      if (acts.length) lines.push(`Map ${i + 1} draft: <b>${acts.length}</b> actions so far`);
+      if (!g.started) return;
       const sc = (g.teams ?? []).map((t) => t.score ?? 0);
       const total = sc.reduce((a, b) => a + b, 0);
       lines.push(`Map ${i + 1}: ${(g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}${g.finished ? " (final)" : " (live)"}`);
@@ -117,6 +160,18 @@
         odMaps.set(g.match_id, odMaps.size + 1);
       }
       const n = odMaps.get(g.match_id);
+      const f = fact(n);
+      if (!f.odAppear) {
+        f.odAppear = Date.now(); f.odAppearClock = g.game_time;
+        logDraft("od", `m${n}-appear`, `Map ${n}: game appeared in OpenDota's live feed (clock ${g.game_time}s)`);
+      }
+      for (const p of g.players ?? []) {
+        if (p.hero_id > 0 && !f.odHeroIds.has(p.hero_id)) {
+          f.odHeroIds.add(p.hero_id);
+          if (!f.odFirstHero) f.odFirstHero = Date.now();
+          logDraft("od", `m${n}-h${p.hero_id}`, `Map ${n}: hero locked ${heroName(p.hero_id)} (${p.team === 0 ? g.team_name_radiant : g.team_name_dire}, clock ${g.game_time}s)`);
+        }
+      }
       const total = (g.radiant_score ?? 0) + (g.dire_score ?? 0);
       const age = g.last_update_time ? Date.now() - g.last_update_time * 1000 : null;
       const ended = g.deactivate_time > 0;
@@ -131,6 +186,7 @@
 
   // ---- Rendering ----
   function render() {
+    if (!events) return;
     const rows = [...events.values()].sort((x, y) => x.order - y.order);
     const diffs = [];
     for (const [n, g] of kills.grid) {
@@ -160,6 +216,20 @@
         (Math.abs(med) < 2000 ? "about the same time." : med > 0 ? `OpenDota is ${dur(med)} ahead of GRID.` : `GRID is ${dur(med)} ahead of OpenDota.`) +
         ` Polled ${polls} times, longest gap between polls ${dur(maxGap)}. Resolution is about one poll interval.`;
     }
+    const at = (t) => (t ? clock(t) : "–");
+    $("draft-sum").replaceChildren(...Object.keys(facts).sort((a, b) => a - b).map((n) => {
+      const f = facts[n], div = document.createElement("div");
+      const st = events.get(`m${n}-start`);
+      div.innerHTML = `<b>Map ${n}</b> · GRID: first draft action seen <b>${at(f.gridFirstAction)}</b> (${f.gridDraftCount ?? 0} actions so far) · ` +
+        `<code>startedAt</code> <b>${at(f.gridStartedAt)}</b> · first showed started <b>${at(st?.grid)}</b> · ` +
+        `OpenDota: game appeared <b>${at(f.odAppear)}</b>${f.odAppear ? ` (clock ${f.odAppearClock}s)` : ""} · first hero lock <b>${at(f.odFirstHero)}</b> (${f.odHeroIds.size}/10 heroes) · first showed started <b>${at(st?.od)}</b>`;
+      return div;
+    }));
+    $("draft-log").replaceChildren(...draftLog.map((r) => {
+      const tr = document.createElement("tr");
+      [clock(r.t), r.source, r.text].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.append(td); });
+      return tr;
+    }));
     $("log").replaceChildren(...[...logRows].reverse().map((r) => {
       const tr = document.createElement("tr");
       [clock(r.t), r.source, r.label].forEach((v) => { const td = document.createElement("td"); td.textContent = v; tr.append(td); });
@@ -184,6 +254,8 @@
     if (!id) { $("status").textContent = "Choose a series or paste an id first."; return; }
     watching = id; events = new Map(); logRows = []; teamNames = null; gridMapOrdinal = undefined; odMaps.clear();
     kills = { grid: new Map(), od: new Map() }; polls = 0; lastPoll = 0; maxGap = 0;
+    draftLog = []; draftSeen = new Set(); facts = {};
+    loadHeroes();
     const fromList = seriesList.find((s) => s.id === id);
     if (fromList) teamNames = (fromList.teams ?? []).map((t) => t.baseInfo?.name);
     $("go").disabled = true; $("stop").disabled = false;
@@ -217,7 +289,8 @@
   $("copy").onclick = async () => {
     const lines = [...(events?.values() ?? [])].sort((x, y) => x.order - y.order).map((e) =>
       `${e.label}\tGRID ${e.grid != null ? clock(e.grid) : "-"}\tOpenDota ${e.od != null ? clock(e.od) : "-"}`);
-    lines.push("", $("median").textContent);
+    lines.push("", $("median").textContent, "", "Draft:", $("draft-sum").innerText,
+      ...(draftLog ?? []).map((r) => `${clock(r.t)}\t${r.source}\t${r.text}`));
     try { await navigator.clipboard.writeText(lines.join("\n")); $("status").textContent = "Copied results."; }
     catch { $("status").textContent = "Couldn't copy; select the table instead."; }
   };
