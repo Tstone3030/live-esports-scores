@@ -706,7 +706,7 @@ async function refreshDetail() {
     let st = detailCache.get(selected.series.id);
     if (!st) {
       const d = await gql(apiPath(selected.game, "/series-state"), Q.seriesDetail, { id: selected.series.id });
-      st = d.seriesState;
+      st = keepStats(d.seriesState);
       if (st?.finished) detailCache.set(selected.series.id, st);
     }
     if (!st) throw new Error("No stats available for this match yet");
@@ -773,6 +773,44 @@ function rememberFinished(id, st) {
   while (finishedStates.size > FINISHED_MAX) finishedStates.delete(finishedStates.keys().next().value);
   try { localStorage.setItem(FINISHED_KEY, JSON.stringify(Object.fromEntries(finishedStates))); } catch { /* full or blocked */ }
 }
+// GRID can zero every player counter mid-series, even for maps that already finished. Per-game
+// player counters only ever go up, so keep the highest value seen per player and game in this
+// browser, and fall back to it when a later snapshot reports less. Series totals are rebuilt
+// from the per-game numbers.
+const STATS_KEY = "playerStats.v1";
+const STATS_MAX = 40;
+const STAT_FIELDS = ["kills", "deaths", "killAssistsGiven", "damageDealt", "headshots"];
+let statsCache = {};
+try { statsCache = JSON.parse(localStorage.getItem(STATS_KEY) || "{}"); } catch { /* blocked or corrupt */ }
+function keepStats(st) {
+  if (!st?.id || !st.games) return st;
+  const mine = (statsCache[st.id] ??= {});
+  let changed = false;
+  for (const g of st.games) {
+    const seen = (mine[g.id] ??= {});
+    for (const t of g.teams ?? []) for (const p of t.players ?? []) {
+      const prev = (seen[p.id] ??= {});
+      for (const f of STAT_FIELDS) {
+        if (typeof p[f] !== "number") continue;
+        if (p[f] > (prev[f] ?? 0)) { prev[f] = p[f]; changed = true; }
+        else if (p[f] < (prev[f] ?? 0)) p[f] = prev[f];
+      }
+    }
+  }
+  for (const t of st.teams ?? []) for (const p of t.players ?? []) {
+    for (const f of STAT_FIELDS) {
+      if (typeof p[f] !== "number") continue;
+      const sum = st.games.reduce((n, g) => n + (mine[g.id]?.[p.id]?.[f] ?? 0), 0);
+      if (sum > p[f]) p[f] = sum;
+    }
+  }
+  if (changed) {
+    const ids = Object.keys(statsCache);
+    while (ids.length > STATS_MAX) delete statsCache[ids.shift()];
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(statsCache)); } catch { /* full or blocked */ }
+  }
+  return st;
+}
 const lastStates = new Map(); // last known state per series, used when a fetch fails
 const noFeed = new Map(); // series id -> when GRID last answered with no state at all (no data feed)
 const NO_FEED_RECHECK_MS = 5 * 60e3;
@@ -812,7 +850,7 @@ async function stateFor(series, now, budget) {
   budget.left--;
   try {
     const d = await gql(apiPath(active, "/series-state"), Q.seriesState, { id: series.id });
-    const st = d.seriesState;
+    const st = keepStats(d.seriesState);
     if (st?.finished) rememberFinished(series.id, st);
     // A missing state mid-match (e.g. between maps) must not make a live match vanish.
     if (!st) {
