@@ -463,7 +463,7 @@ function boxscore(game, view, teams, series) {
 
 // CS2 round tracker. Rounds are the game's "segments"; wins are counted from finished
 // segments, falling back to the team scores when GRID sends no segments.
-function roundBanner(g) {
+function roundBanner(g, updatedAt) {
   const rounds = roundsOf(g);
   const done = rounds.filter((s) => s.finished);
   const wins = (g.teams ?? []).map((t) =>
@@ -471,10 +471,23 @@ function roundBanner(g) {
   );
   const played = rounds.length ? done.length : wins.reduce((a, b) => a + b, 0);
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
-  // Round timer: GRID's game clock when present, else time since the current round started.
+  // Round timer: how long the open round had run as of GRID's snapshot, ticking up from there
+  // and stopping at the longest a round can last. GRID's game clock is the whole map's time
+  // (e.g. 36:19 at round 17), so it is shown separately as map time.
   const open = rounds.find((s) => s.started && !s.finished && s.startedAt);
-  const fallback = open ? { currentSeconds: (Date.now() - Date.parse(open.startedAt)) / 1000, ticking: true } : null;
-  banner.append(labelWithClock(g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`, g.finished ? null : g.clock ?? fallback));
+  const snap = updatedAt ? Date.parse(updatedAt) : NaN;
+  const sinceStart = open && Number.isFinite(snap) ? Math.max(0, (snap - Date.parse(open.startedAt)) / 1000) : null;
+  const label = el("span", "round-label", g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`);
+  if (!g.finished && sinceStart != null && sinceStart <= ROUND_MAX_SECONDS) {
+    const t = tickSpan(sinceStart, 1, "clock");
+    t.dataset.max = String(ROUND_MAX_SECONDS);
+    renderTick(t);
+    label.append(document.createTextNode(" · "), t);
+  }
+  if (!g.finished && g.clock && typeof g.clock.currentSeconds === "number") {
+    label.append(document.createTextNode(" · Map "), tickSpan(g.clock.currentSeconds, g.clock.ticking ? (g.clock.ticksBackwards ? -1 : 1) : 0, "clock"));
+  }
+  banner.append(label);
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${wins[0]} – ${wins[1]} ${b.name}`));
   return banner;
@@ -486,8 +499,12 @@ function fmtAge(v) {
   return s < 90 ? `${s}s ago` : `${Math.floor(s / 60)}m ${s % 60}s ago`;
 }
 
+// Longest a CS2 round can run: 1:55 round timer plus the 40s bomb.
+const ROUND_MAX_SECONDS = 155;
+
 function renderTick(s) {
-  const v = Number(s.dataset.base) + (Number(s.dataset.dir) * (Date.now() - Number(s.dataset.t0))) / 1000;
+  let v = Number(s.dataset.base) + (Number(s.dataset.dir) * (Date.now() - Number(s.dataset.t0))) / 1000;
+  if (s.dataset.max) v = Math.min(v, Number(s.dataset.max));
   s.textContent = s.dataset.kind === "age" ? fmtAge(v) : fmtClock(v);
 }
 
@@ -656,7 +673,7 @@ function renderDetail(st) {
   cap.append(tabs);
   cap.append(viewLabel(st, view));
   if (view !== "total" && view !== "combo" && st.games?.[view]) {
-    cap.append(roundBased(game) ? roundBanner(st.games[view]) : dotaBanner(st.games[view], view));
+    cap.append(roundBased(game) ? roundBanner(st.games[view], st.updatedAt) : dotaBanner(st.games[view], view));
   }
 
   let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
@@ -664,6 +681,14 @@ function renderDetail(st) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
+    // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
+    // and say so instead of presenting a wall of zeros as real stats.
+    const all = (teams ?? []).flatMap((t) => t.players ?? []);
+    const played = src.some((g) => roundsOf(g).some((r) => r.finished) || (g.teams ?? []).some((t) => t.score > 0));
+    if (played && all.length && all.every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt)) {
+      teams = teams.map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, kills: null, deaths: null, killAssistsGiven: null, damageDealt: null, headshots: null })) }));
+      cap.append(el("div", "status stats-note", "GRID isn't sending player kills, deaths, assists or damage for this match, so those show as –. Scores and rounds are unaffected."));
+    }
   }
   cap.append(boxscore(game, view, teams, selected.series));
   if (st.updatedAt) {
