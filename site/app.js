@@ -159,6 +159,7 @@ function card(series, state, onOpen, pending = false) {
     label = cur ? `Live · Map ${games.indexOf(cur) + 1}${mapLabel(cur)}` : "Live · between maps";
   }
   const s = el("div", "status " + status.toLowerCase(), label);
+  if (live && games.some((g) => g.od && !g.finished)) s.append(el("span", "chip od", "OpenDota"));
   if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
   foot.append(s);
 
@@ -229,6 +230,11 @@ function sectionsFor(rows, now) {
 function syncToolbar() {
   // The sound button belongs to the open match, so it only shows in the match view.
   document.querySelectorAll("[data-sound-toggle]").forEach((b) => { b.hidden = !selected; });
+  document.querySelectorAll("[data-od-toggle]").forEach((b) => {
+    b.hidden = active !== "dota2";
+    b.textContent = "OpenDota: " + (window.ODOverlay.on ? "On" : "Off");
+    b.setAttribute("aria-pressed", String(window.ODOverlay.on));
+  });
   const bar = $("#toolbar");
   if (!bar) return;
   bar.hidden = !!selected || !lastRows.length;
@@ -244,6 +250,14 @@ function syncToolbar() {
   sel.value = listFilter.tournament;
 }
 
+// Dota 2 rows get OpenDota's numbers laid over GRID's. lastRows itself keeps GRID's data only.
+function overlayRow(r) {
+  if (active !== "dota2" || !r.st) return r;
+  const st = window.ODOverlay.apply(r.s, r.st);
+  return st === r.st ? r : { ...r, st, k: statusOf(r.s, st, Date.now()) };
+}
+const shownState = (series, st, game) => (game === "dota2" ? window.ODOverlay.apply(series, st) : st);
+
 function renderRows() {
   const list = $("#list");
   if (selected) return;
@@ -253,7 +267,7 @@ function renderRows() {
   }
   const now = Date.now();
   const q = listFilter.q.trim().toLowerCase();
-  const rows = lastRows.filter((r) =>
+  const rows = lastRows.map(overlayRow).filter((r) =>
     (!listFilter.tournament || tournamentOf(r.s) === listFilter.tournament) &&
     (!q || [...(r.s.teams ?? []).map((t) => t.baseInfo?.name), ...(r.st?.teams ?? []).map((t) => t.name)].some((n) => (n ?? "").toLowerCase().includes(q)))
   );
@@ -539,6 +553,7 @@ function fmtClock(secs) {
 function dotaBanner(g, index) {
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
   banner.append(labelWithClock(`${g.finished ? "Final" : "Live"} · Map ${index + 1}`, g.finished ? null : g.clock));
+  if (g.od) banner.append(el("span", "chip od", "OpenDota"));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${a.kills ?? a.score ?? 0} – ${b.kills ?? b.score ?? 0} ${b.name}`));
   return banner;
@@ -697,6 +712,11 @@ function renderDetail(st) {
       if (lost.length) cap.append(el("div", "status stats-note", `Map ${lost.map((x) => x.n).join(", ")} is in progress and GRID isn't sending its player stats, so these totals only include finished maps.`));
     }
   }
+  const odGame = typeof view === "number" ? st.games?.[view]?.od : null;
+  if (odGame) cap.append(el("div", "status stats-note", odGame.ended
+    ? "OpenDota reports this map is over. GRID's final score and player stats will follow."
+    : odGame.noGridStats ? "Kills and clock are from OpenDota. GRID hasn't started sending this map yet, so there are no player stats."
+    : "Kills and clock are from OpenDota, which runs about 4 minutes ahead of GRID. Player stats are GRID's and may lag."));
   cap.append(boxscore(game, view, teams, selected.series));
   if (st.updatedAt) {
     const foot = el("div", "status cap-foot", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
@@ -718,14 +738,15 @@ async function refreshDetail() {
     }
     if (!st) throw new Error("No stats available for this match yet");
     lastDetail.set(selected.series.id, { st, at: new Date() });
-    checkSounds(selected.series.id, st, selected.game);
-    list.replaceChildren(renderDetail(st));
+    const shown = shownState(selected.series, st, selected.game);
+    checkSounds(selected.series.id, shown, selected.game);
+    list.replaceChildren(renderDetail(shown));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     const prev = lastDetail.get(selected.series.id);
     if (prev) {
       // Keep showing the last good stats instead of an error; the next poll retries.
-      const view = renderDetail(prev.st);
+      const view = renderDetail(shownState(selected.series, prev.st, selected.game));
       view.prepend(el("p", "error", `Reconnecting… showing stats from ${prev.at.toLocaleTimeString()}`));
       list.replaceChildren(view);
       return;
@@ -931,3 +952,30 @@ start();
 
 // Background tabs make no requests; catch up as soon as the tab is visible again.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+// ---- OpenDota overlay (Dota 2 only) ----
+// Poll OpenDota only while a Dota 2 series is live or about to start, or its match is open.
+window.ODOverlay.want = () => {
+  if (selected) return selected.game === "dota2" && !lastDetail.get(selected.series.id)?.st?.finished;
+  if (active !== "dota2") return false;
+  const now = Date.now();
+  return lastRows.some((r) => r.k === "live" || r.k === "live?" || (r.k === "upcoming" && new Date(r.s.startTimeScheduled) - now < 20 * 60e3));
+};
+window.ODOverlay.onChange = () => {
+  if (selected) {
+    const prev = lastDetail.get(selected.series.id);
+    if (!prev || selected.game !== "dota2") return;
+    const shown = shownState(selected.series, prev.st, selected.game);
+    checkSounds(selected.series.id, shown, selected.game);
+    $("#list").replaceChildren(renderDetail(shown));
+  } else if (active === "dota2") renderRows();
+};
+document.querySelectorAll("[data-od-toggle]").forEach((b) =>
+  b.addEventListener("click", () => {
+    window.ODOverlay.set(!window.ODOverlay.on);
+    syncToolbar();
+    window.ODOverlay.onChange();
+    window.ODOverlay.poll();
+  })
+);
+window.ODOverlay.start();

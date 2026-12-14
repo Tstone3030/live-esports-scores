@@ -143,7 +143,10 @@ button.group-head { background:none; border:0; cursor:pointer; font:inherit; fon
 .group.live .group-title { color:var(--live); }
 .group.done .cards .card { opacity:.85; }
 .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
-.sound-toggle[hidden] { display:none; }
+.sound-toggle[hidden], .od-toggle[hidden] { display:none; }
+.od-toggle { margin-left:auto; }
+.od-toggle:not([hidden]) ~ .theme-toggle { margin-left:8px; }
+.chip.od { background:none; border:1px solid var(--muted); color:var(--muted); font-size:.68rem; padding:1px 7px; margin-left:8px; vertical-align:middle; }
 .topnav .sound-toggle:not([hidden]) + .theme-toggle { margin-left:8px; }
 
 /* Match view: scoreboard, tabs and one compact boxscore (screenshot friendly) */

@@ -12,6 +12,7 @@
   <nav class="topnav" aria-label="Site">
     <a href="index.html" class="on" aria-current="page">Esports Scores</a>
     <a href="multistream.html">Multi-Stream</a>
+    <button type="button" class="theme-toggle od-toggle" data-od-toggle hidden title="Show OpenDota's kills and clock for Dota 2 maps before GRID has them">OpenDota: On</button>
     <button type="button" class="theme-toggle sound-toggle" data-sound-toggle hidden>Sound off</button>
     <button type="button" class="theme-toggle" data-theme-toggle>Night</button>
   </nav>
@@ -29,11 +30,12 @@
     <span id="updated"></span>
   </div>
   <main id="list"><p class="empty">Loading…</p></main>
-  <footer>Data: GRID. <a href="explorer.html">Schema explorer</a></footer>
+  <footer>Data: GRID, with live Dota 2 kills and clock from OpenDota. <a href="explorer.html">Schema explorer</a></footer>
   <script src="vendor/html-to-image.js"></script>
   <script src="sound.js"></script>
   <script src="config.js"></script>
   <script src="queries.js"></script>
+  <script src="overlay.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
