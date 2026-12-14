@@ -3,13 +3,13 @@
 // OpenDota daily call cap. One instance ("main") serves the whole Worker, so the cap and the
 // cached copy are global, not per Cloudflare data center.
 //
-// Counters are buffered in memory and written to SQLite every few seconds, so heavy traffic
+// Counters are buffered in memory and written to SQLite every 30 seconds, so heavy traffic
 // doesn't burn through the free plan's daily row-write allowance. The tail of a quiet period
 // is flushed by an alarm. If the object is evicted mid-buffer, a few seconds of counts are lost.
 
 import { DurableObject } from "cloudflare:workers";
 
-const FLUSH_MS = 8000;
+const FLUSH_MS = 30_000;
 const KEEP_DAYS = 31;
 const DEFAULT_CACHE_SECONDS = 15;
 const DEFAULT_DAILY_CAP = 5000;
