@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Site usage</title>
+<style>
+  :root {
+    --bg:#f5f6f8; --panel:#fff; --text:#16181d; --muted:#667085; --line:#e3e6ec;
+    --grid:#2f6fed; --riot:#d6455d; --od:#19a974; --warn:#c77700; --bad:#d92d20; --accent:#2f6fed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#0e1116; --panel:#171b22; --text:#e8ebf0; --muted:#8b93a1; --line:#262c36;
+      --grid:#5b8cff; --riot:#ff6b81; --od:#3ddc97; --warn:#f5a524; --bad:#ff6b5e; --accent:#5b8cff;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#0e1116; --panel:#171b22; --text:#e8ebf0; --muted:#8b93a1; --line:#262c36;
+    --grid:#5b8cff; --riot:#ff6b81; --od:#3ddc97; --warn:#f5a524; --bad:#ff6b5e; --accent:#5b8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 16px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0 16px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--panel); }
+  .seg button { border:0; background:transparent; color:var(--muted); padding:7px 14px; font:inherit; cursor:pointer; }
+  .seg button[aria-pressed="true"] { background:var(--accent); color:#fff; }
+  button.ghost { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .card .v { font-size:24px; font-weight:650; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .card .n { color:var(--muted); font-size:12px; margin-top:2px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; }
+  .gauge { margin:8px 0 12px; }
+  .gauge .top { display:flex; justify-content:space-between; font-size:13px; }
+  .track { height:8px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:4px; }
+  .fill { height:100%; border-radius:99px; background:var(--od); }
+  .fill.warn { background:var(--warn); } .fill.bad { background:var(--bad); }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-bottom:6px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--muted); font-size:10px; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:6px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  tfoot td { font-weight:650; border-bottom:0; }
+  .login { max-width:420px; margin:12vh auto; }
+  .login input { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; margin:10px 0; }
+  .login button { width:100%; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  .err { color:var(--bad); min-height:1.2em; }
+  .note { color:var(--muted); font-size:12px; margin-top:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="login panel" hidden>
+    <h1>Site usage</h1>
+    <p class="sub">Enter the admin token to view the stats.</p>
+    <form id="login-form">
+      <input id="token" type="password" autocomplete="current-password" placeholder="Admin token" aria-label="Admin token">
+      <button type="submit">Sign in</button>
+      <p class="err" id="login-err" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="app" hidden>
+    <h1>Site usage</h1>
+    <p class="sub" id="sub"></p>
+    <div class="bar">
+      <div class="seg" role="group" aria-label="Time range">
+        <button type="button" data-range="day" aria-pressed="false">Daily</button>
+        <button type="button" data-range="week" aria-pressed="false">Weekly</button>
+        <button type="button" data-range="month" aria-pressed="true">30 days</button>
+      </div>
+      <button type="button" class="ghost" id="refresh">Refresh</button>
+      <button type="button" class="ghost" id="signout">Sign out</button>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <div class="panel">
+      <h2>Today's limits (UTC day)</h2>
+      <div id="gauges"></div>
+    </div>
+
+    <div class="panel">
+      <h2 id="chart-title">Calls to data providers</h2>
+      <div class="legend">
+        <span><i style="background:var(--grid)"></i>GRID</span>
+        <span><i style="background:var(--riot)"></i>Riot feed</span>
+        <span><i style="background:var(--od)"></i>OpenDota</span>
+      </div>
+      <div id="chart"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Breakdown</h2>
+      <div class="scroll"><table id="table"></table></div>
+      <p class="note" id="note"></p>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  var TOKEN_KEY = "adminToken";
+  var range = "month";
+  var data = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
+  function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+
+  function showLogin(msg) {
+    $("app").hidden = true; $("login").hidden = false;
+    $("login-err").textContent = msg || "";
+    $("token").focus();
+  }
+
+  function load() {
+    var t = getToken();
+    if (!t) return showLogin("");
+    fetch("/admin/stats", { headers: { Authorization: "Bearer " + t }, cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 401) { setToken(""); showLogin("That token wasn't accepted."); return null; }
+        if (r.status === 503) { showLogin("The Worker has no ADMIN_TOKEN set yet."); return null; }
+        if (!r.ok) { showLogin("Couldn't load stats (" + r.status + ")."); return null; }
+        return r.json();
+      })
+      .then(function (d) { if (d) { data = d; $("login").hidden = true; $("app").hidden = false; render(); } })
+      .catch(function () { showLogin("Couldn't reach the Worker."); });
+  }
+
+  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "upstream_errors", "blocked_requests", "cap_blocked"];
+  function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
+  function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
+  function fmt(n) { return Number(n || 0).toLocaleString(); }
+
+  // Buckets: hourly for the last 24 hours, otherwise one per UTC day.
+  function buckets() {
+    var out = [], now = data.now, i, k;
+    if (range === "day") {
+      for (i = 23; i >= 0; i--) {
+        var t = now - i * 3600000;
+        k = new Date(t).toISOString().slice(0, 13);
+        var b = blank(); addInto(b, data.hours[k]);
+        out.push({ key: k, label: new Date(t).toLocaleTimeString([], { hour: "numeric" }), m: b });
+      }
+    } else {
+      var n = range === "week" ? 7 : 30;
+      for (i = n - 1; i >= 0; i--) {
+        var d = new Date(now - i * 86400000);
+        k = d.toISOString().slice(0, 10);
+        var m = blank();
+        Object.keys(data.hours).forEach(function (h) { if (h.slice(0, 10) === k) addInto(m, data.hours[h]); });
+        out.push({ key: k, label: d.toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" }), m: m, visitors: data.visitors[k] || 0 });
+      }
+    }
+    return out;
+  }
+
+  function card(k, v, n) { return '<div class="card"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (n ? '<div class="n">' + n + '</div>' : "") + "</div>"; }
+
+  function gauge(label, used, cap, hint) {
+    var pct = Math.min(100, Math.round((used / cap) * 100));
+    var cls = pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
+    return '<div class="gauge"><div class="top"><span>' + label + "</span><span>" + fmt(used) + " / " + fmt(cap) + " (" + pct + '%)</span></div><div class="track"><div class="fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
+      (hint ? '<div class="note">' + hint + "</div>" : "") + "</div>";
+  }
+
+  function chart(bs) {
+    var W = 1000, H = 220, L = 40, B = 24, T = 8, R = 6;
+    var maxV = 1;
+    bs.forEach(function (b) { maxV = Math.max(maxV, b.m.grid_calls + b.m.riot_calls + b.m.opendota_calls); });
+    var niceMax = Math.pow(10, Math.floor(Math.log10(maxV)));
+    niceMax = Math.ceil(maxV / niceMax) * niceMax;
+    var plotW = W - L - R, plotH = H - T - B, bw = plotW / bs.length, svg = "";
+    for (var g = 0; g <= 4; g++) {
+      var y = T + plotH - (plotH * g) / 4;
+      svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)" stroke-width="1"/>';
+      svg += '<text x="' + (L - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + fmt(Math.round((niceMax * g) / 4)) + "</text>";
+    }
+    var every = Math.ceil(bs.length / 10);
+    bs.forEach(function (b, i) {
+      var x = L + i * bw + bw * 0.15, w = bw * 0.7, yy = T + plotH;
+      [["grid_calls", "--grid"], ["riot_calls", "--riot"], ["opendota_calls", "--od"]].forEach(function (s) {
+        var h = (b.m[s[0]] / niceMax) * plotH;
+        if (h > 0) { yy -= h; svg += '<rect x="' + x + '" y="' + yy + '" width="' + w + '" height="' + h + '" rx="1.5" fill="var(' + s[1] + ')"><title>' + b.label + " · " + s[0].replace("_calls", "") + ": " + fmt(b.m[s[0]]) + "</title></rect>"; }
+      });
+      if (i % every === 0) svg += '<text x="' + (x + w / 2) + '" y="' + (H - 7) + '" text-anchor="middle">' + b.label + "</text>";
+    });
+    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Calls to data providers per ' + (range === "day" ? "hour" : "day") + '">' + svg + "</svg>";
+  }
+
+  function render() {
+    var bs = buckets(), tot = blank(), vis = 0;
+    bs.forEach(function (b) { addInto(tot, b.m); vis += b.visitors || 0; });
+    var todayKey = new Date(data.now).toISOString().slice(0, 10);
+    var today = blank();
+    Object.keys(data.hours).forEach(function (h) { if (h.slice(0, 10) === todayKey) addInto(today, data.hours[h]); });
+    var todayVisitors = data.visitors[todayKey] || 0;
+    var label = range === "day" ? "last 24 hours" : range === "week" ? "last 7 days" : "last 30 days";
+    $("sub").textContent = "Showing the " + label + ". Days are UTC. Updated " + new Date(data.now).toLocaleTimeString() + ".";
+    var upstream = tot.grid_calls + tot.riot_calls + tot.opendota_calls;
+    var hit = tot.requests ? Math.round((tot.cache_hits / tot.requests) * 100) : 0;
+    $("cards").innerHTML =
+      card("Site requests", fmt(tot.requests), "to the Worker") +
+      card("Visitors", range === "day" ? fmt(todayVisitors) : fmt(vis), range === "day" ? "unique today (UTC)" : "visitor-days (a person on 3 days counts 3)") +
+      card("GRID calls", fmt(tot.grid_calls)) +
+      card("Riot calls", fmt(tot.riot_calls)) +
+      card("OpenDota calls", fmt(tot.opendota_calls), "about $" + (tot.opendota_calls * 0.0001).toFixed(2) + " at $0.01 per 100") +
+      card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
+      card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "");
+    var od = data.openDota;
+    $("gauges").innerHTML =
+      gauge("OpenDota calls today", od.usedToday, od.dailyCap, od.keySet ? "Calls stop at the cap; the site falls back to GRID." : "No OpenDota key is set on the Worker yet.") +
+      gauge("Worker requests today (free plan limit)", today.requests, 100000, "Cloudflare's free plan allows 100,000 requests a day across the Worker.");
+    $("chart-title").textContent = "Calls to data providers, per " + (range === "day" ? "hour" : "day");
+    $("chart").innerHTML = chart(bs);
+    var showVis = range !== "day";
+    var rows = bs.slice().reverse().map(function (b) {
+      return "<tr><td>" + b.label + "</td><td>" + fmt(b.m.requests) + "</td><td>" + fmt(b.m.grid_calls) + "</td><td>" + fmt(b.m.riot_calls) + "</td><td>" + fmt(b.m.opendota_calls) + "</td><td>" + fmt(b.m.cache_hits) + "</td><td>" + fmt(b.m.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(b.visitors) + "</td>" : "") + "</tr>";
+    }).join("");
+    $("table").innerHTML =
+      "<thead><tr><th>" + (range === "day" ? "Hour" : "Day") + "</th><th>Requests</th><th>GRID</th><th>Riot</th><th>OpenDota</th><th>Cache hits</th><th>Errors</th>" + (showVis ? "<th>Visitors</th>" : "") + "</tr></thead><tbody>" + rows + "</tbody>" +
+      "<tfoot><tr><td>Total</td><td>" + fmt(tot.requests) + "</td><td>" + fmt(tot.grid_calls) + "</td><td>" + fmt(tot.riot_calls) + "</td><td>" + fmt(tot.opendota_calls) + "</td><td>" + fmt(tot.cache_hits) + "</td><td>" + fmt(tot.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(vis) + "</td>" : "") + "</tr></tfoot>";
+    $("note").textContent = "Visitors are an estimate: a daily-changing hash of each visitor's address and browser, with the address itself never stored. Counts can miss a few seconds of activity if the counter restarts. " + fmt(upstream) + " upstream calls in this range.";
+    document.querySelectorAll("[data-range]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-range") === range)); });
+  }
+
+  document.querySelectorAll("[data-range]").forEach(function (b) {
+    b.addEventListener("click", function () { range = b.getAttribute("data-range"); if (data) render(); });
+  });
+  $("refresh").addEventListener("click", load);
+  $("signout").addEventListener("click", function () { setToken(""); data = null; showLogin(""); });
+  $("login-form").addEventListener("submit", function (e) { e.preventDefault(); setToken($("token").value.trim()); $("token").value = ""; load(); });
+  load();
+  setInterval(function () { if (!document.hidden && data) load(); }, 60000);
+})();
+</script>
+</body>
+</html>
