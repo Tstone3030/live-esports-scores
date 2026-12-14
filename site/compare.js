@@ -177,7 +177,15 @@
       const ended = g.deactivate_time > 0;
       lines.push(`Map ${n} (match ${g.match_id}): <b>${g.team_name_radiant} ${g.radiant_score} – ${g.dire_score} ${g.team_name_dire}</b> · clock <b>${dur(Math.max(g.game_time, 0) * 1000)}</b>${ended ? " · ended" : ""}` +
         (age != null ? ` · feed row is <b>${dur(age)}</b> old` : ""));
-      if (g.game_time > 0) record("od", `m${n}-start`, `Map ${n} started`, n * 1000);
+      // Only trust a start we watched happen: the clock must have been at or below 0 first. A map
+      // first seen with a positive clock was joined mid-game, or the feed showed a stale value
+      // (one game appeared at 900s and was at -79s two minutes later), so its start is unknown.
+      if (g.game_time <= 0) f.odPre = true;
+      if (g.game_time > 0 && f.odPre) record("od", `m${n}-start`, `Map ${n} started`, n * 1000);
+      if (g.game_time > 0 && !f.odPre && !f.odJoinNote) {
+        f.odJoinNote = true;
+        logDraft("od", `m${n}-joined`, `Map ${n}: first seen at clock ${g.game_time}s, so its start time is unknown (joined mid-map or stale value)`);
+      }
       if (total > 0) { noteKills("od", n, total, Date.now()); record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
       if (ended) record("od", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
     }
