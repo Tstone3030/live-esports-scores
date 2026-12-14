@@ -1,1 +1,4 @@
 worker/.wrangler/cache/wrangler-account.json
+
+# local Wrangler dev state
+worker/.wrangler/
