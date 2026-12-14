@@ -14,6 +14,7 @@
   var feed = [];
   var feedAt = 0;
   var stale = false;
+  var failure = ""; // why the last poll failed, if it did (status line only)
   var perSeries = new Map(); // series id -> { idx: Map(match_id -> map number), seen: Map(match_id -> counters), ended: Map(match_id -> time), last: Map(match_id -> last feed row) }
 
   var api = {
@@ -28,7 +29,7 @@
     sig: function () {
       var ended = 0;
       perSeries.forEach(function (s) { ended += s.ended.size; });
-      return feed.map(function (g) { return [g.match_id, g.radiant_score, g.dire_score, g.deactivate_time > 0 ? 1 : 0, g.game_time > 0 ? 1 : 0].join(":"); }).join("|") + "#" + ended + (stale ? "s" : "");
+      return feed.map(function (g) { return [g.match_id, g.radiant_score, g.dire_score, g.deactivate_time > 0 ? 1 : 0, g.game_time > 0 ? 1 : 0].join(":"); }).join("|") + "#" + ended + (stale ? "s" : "") + (failure ? "f" : "") + (feedAt ? "k" : "");
     },
   };
 
@@ -184,16 +185,38 @@
       var rows = await res.json();
       if (!Array.isArray(rows)) throw new Error("unexpected OpenDota response");
       stale = res.headers.get("X-Data-Note") === "stale";
+      failure = "";
       feed = rows;
       feedAt = Date.now();
       fetched = true;
     } catch (e) {
-      // Any failure: keep the last copy and let GRID carry on. Nothing to show the viewer.
+      // Any failure: keep the last copy and let GRID carry on.
+      var was = failure;
+      failure = String(e && e.message || e);
+      if (!was) api.onChange(); // TEMP status line only
       return;
     }
     // Series already numbered need to see the new feed before their ends are counted.
     trackEnds(fetched);
     if (api.sig() !== before) api.onChange();
+  };
+
+  // TEMPORARY (remove at launch, with the status line in app.js): says whether OpenDota is
+  // covering this series right now, so the toggle never looks like it silently did nothing.
+  api.status = function (series, st) {
+    if (!on) return "OpenDota is off, showing GRID only";
+    if (failure && !feedAt) return "OpenDota can't be reached (" + failure + "), showing GRID only";
+    if (!feedAt) return "OpenDota: waiting for the first check";
+    var games = gamesFor(series, st);
+    var live = games.filter(function (g) { return g.game_time > 0 && !(g.deactivate_time > 0); });
+    var note = failure ? " (last check failed, using a saved copy)" : stale ? " (saved copy)" : "";
+    if (live.length) {
+      var s = perSeries.get(series.id);
+      var n = s && s.idx.get(live[live.length - 1].match_id);
+      return "OpenDota: live" + (n ? ", Map " + n : "") + note;
+    }
+    if (games.length) return "OpenDota: found this match, between maps or in the draft" + note;
+    return "OpenDota: no live game found for this match, showing GRID only" + note;
   };
 
   api.start = function () {

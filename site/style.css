@@ -275,3 +275,6 @@ body.home .card.clickable:hover .hint { opacity:1; text-decoration:underline; }
 }
 @media (prefers-reduced-motion:reduce) { body.home * { animation:none !important; transition:none !important; } }
 body.home .card.is-scheduled .team .score { display:none; }
+
+/* TEMPORARY: OpenDota coverage status line; remove at launch. */
+.od-status { margin-top:8px; font-size:.72rem; color:var(--muted); }

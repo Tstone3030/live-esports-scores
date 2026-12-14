@@ -177,6 +177,7 @@ function card(series, state, onOpen, pending = false) {
     });
   }
   c.append(foot);
+  if (active === "dota2" && live) c.append(odStatusLine(series, state)); // TEMP
   return c;
 }
 
@@ -255,6 +256,10 @@ function overlayRow(r) {
   if (active !== "dota2" || !r.st) return r;
   const st = window.ODOverlay.apply(r.s, r.st);
   return st === r.st ? r : { ...r, st, k: statusOf(r.s, st, Date.now()) };
+}
+// TEMPORARY (remove at launch): one line saying whether OpenDota is covering a Dota 2 match.
+function odStatusLine(series, st) {
+  return el("div", "od-status", window.ODOverlay.status(series, st));
 }
 const shownState = (series, st, game) => (game === "dota2" ? window.ODOverlay.apply(series, st) : st);
 
@@ -724,6 +729,7 @@ function renderDetail(st) {
     cap.append(foot);
   }
   wrap.append(cap);
+  if (game === "dota2" && !st.finished) wrap.append(odStatusLine(selected.series, st)); // TEMP, outside the captured image
   return wrap;
 }
 
