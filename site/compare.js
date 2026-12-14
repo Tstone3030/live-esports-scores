@@ -102,7 +102,7 @@
   // Maps are paired by their number within this session (the first map still being played when
   // we started watching is 1), but shown with the real series number: Map 2 stays "Map 2" even
   // when we joined during it.
-  const ml = (n) => n + (gridMapOrdinal ?? 0);
+  const ml = (n) => Number(n) + (gridMapOrdinal ?? 0);
   async function pollGrid() {
     const d = await gql("/series-state", GRID_QUERY, { id: watching });
     const st = d.seriesState;
