@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDota Explorer</title>
+  <script src="theme.js"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .od-ex { display:block; padding:0 16px 24px; max-width:1200px; margin:0 auto; }
+    .od-ex .note { background:var(--card); border-radius:10px; padding:12px 14px; color:var(--muted); font-size:.85rem; margin-bottom:12px; }
+    .od-ex .note b { color:var(--fg); }
+    .od-ex .row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }
+    .od-ex .row > label { color:var(--muted); font-size:.8rem; }
+    .od-ex select, .od-ex input, .od-ex textarea { background:var(--card); color:var(--fg); border:1px solid var(--muted); border-radius:8px; padding:7px 10px; font:inherit; font-size:.9rem; }
+    .od-ex textarea { width:100%; font-family:monospace; margin-bottom:0; }
+    .od-ex button { background:var(--card); color:var(--fg); border:1px solid var(--muted); border-radius:999px; padding:6px 14px; cursor:pointer; font:inherit; font-size:.85rem; }
+    .od-ex button:hover, .od-ex button:focus-visible { border-color:var(--accent); }
+    .od-ex button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+    .od-ex button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .od-ex #ep { flex:1 1 320px; min-width:0; }
+    .od-ex .desc { color:var(--muted); font-size:.82rem; margin:0 0 8px; }
+    .od-ex .params { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:10px; }
+    .od-ex .param { display:flex; flex-direction:column; gap:3px; font-size:.78rem; color:var(--muted); min-width:150px; }
+    .od-ex .param.wide { flex:1 1 100%; }
+    .od-ex .param .req { color:var(--live); }
+    .od-ex #statusline { color:var(--muted); font-size:.82rem; margin:10px 0 6px; min-height:1.2em; }
+    .od-ex #statusline.bad { color:var(--live); }
+    .od-ex .results { background:var(--card); border-radius:10px; padding:10px; overflow:auto; max-height:70vh; }
+    .od-ex table { border-collapse:collapse; width:100%; font-size:.82rem; }
+    .od-ex th, .od-ex td { text-align:left; padding:5px 10px; border-bottom:1px solid rgba(127,127,127,.2); white-space:nowrap; max-width:320px; overflow:hidden; text-overflow:ellipsis; }
+    .od-ex th { position:sticky; top:0; background:var(--card); cursor:pointer; color:var(--muted); user-select:none; }
+    .od-ex th:hover { color:var(--fg); }
+    .od-ex tr:hover td { background:rgba(127,127,127,.1); }
+    .od-ex details { margin-left:14px; }
+    .od-ex summary { cursor:pointer; font-family:monospace; font-size:.82rem; }
+    .od-ex .leaf { font-family:monospace; font-size:.82rem; margin-left:14px; }
+    .od-ex .k { color:var(--accent); }
+    .od-ex .s { color:var(--win); }
+    .od-ex .more { color:var(--muted); font-style:italic; margin-left:14px; font-size:.8rem; }
+    .od-ex pre.flat { margin:0; background:none; padding:0; font-size:.8rem; white-space:pre-wrap; word-break:break-all; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>OpenDota Explorer</h1>
+    <a href="index.html">Back</a>
+    <a href="explorer.html">GRID schema explorer</a>
+    <a href="compare.html">Dota 2 source compare</a>
+    <button type="button" class="theme-toggle" data-theme-toggle>Night</button>
+  </header>
+  <main class="od-ex">
+    <div class="note">
+      <b>Heads up:</b> OpenDota has no upcoming or scheduled matches endpoint. <b>Live</b> shows games whose lobby is open (usually around the draft), and <b>Recent pro matches</b> shows finished ones. Schedules come from GRID.
+      Calls go straight from this browser to OpenDota's free tier (60 a minute, 3,000 a day per connection). They don't use the Worker or the paid key.
+    </div>
+
+    <div class="row" id="presets"></div>
+
+    <div class="row">
+      <label for="search">Endpoint</label>
+      <input id="search" type="search" placeholder="Search endpoints (leagues, teams, live...)" size="30">
+      <select id="ep" aria-label="Endpoint"></select>
+    </div>
+    <p class="desc" id="desc"></p>
+    <div class="params" id="params"></div>
+    <div class="row">
+      <button type="button" class="primary" id="run">Run</button>
+      <button type="button" id="copyurl">Copy URL</button>
+      <button type="button" id="copyjson" disabled>Copy JSON</button>
+      <span class="desc" id="calls" style="margin:0"></span>
+    </div>
+
+    <div id="statusline" role="status"></div>
+    <div class="row" id="viewbar" hidden>
+      <button type="button" id="vtable" class="on">Table</button>
+      <button type="button" id="vjson">JSON</button>
+      <input id="filter" type="search" placeholder="Filter results" size="24">
+    </div>
+    <div class="results" id="out" hidden></div>
+  </main>
+  <script src="odexplorer.js"></script>
+</body>
+</html>
