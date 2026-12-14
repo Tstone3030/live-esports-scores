@@ -97,6 +97,7 @@
   }
 
   // ---- GRID ----
+  let joinStarted = null; // what was already under way when we began watching: { series, maps }
   let gridMapOrdinal; // ordinal (this session) of each GRID game, by index in games[]
   // Maps are paired by their number within this session (the first map still being played when
   // we started watching is 1), but shown with the real series number: Map 2 stays "Map 2" even
@@ -113,6 +114,7 @@
     // then are ignored (OpenDota's live feed no longer lists them), so a mid-series start still
     // pairs the right maps. If every started map is over, the next map becomes number 1.
     const joining = gridMapOrdinal === undefined; // first poll of this watch
+    if (joining) joinStarted = { series: !!st.started, maps: new Set() };
     if (gridMapOrdinal === undefined) {
       const firstOpen = games.findIndex((g) => !g.finished);
       gridMapOrdinal = firstOpen >= 0 ? firstOpen : games.length;
@@ -121,7 +123,7 @@
       age != null ? `GRID <code>updatedAt</code> is <b>${dur(age)}</b> old` : ""];
     // Anything already started when we joined has no real start time to record: the time we first
     // saw it is just when we began watching.
-    if (st.started && !joining) record("grid", "series-start", "Series started", 0);
+    if (st.started && !joinStarted.series) record("grid", "series-start", "Series started", 0);
     games.forEach((g, i) => {
       if (i < gridMapOrdinal) return; // finished before we started watching
       const n = i - gridMapOrdinal + 1;
@@ -139,7 +141,8 @@
       const sc = (g.teams ?? []).map((t) => t.score ?? 0);
       const total = sc.reduce((a, b) => a + b, 0);
       lines.push(`Map ${i + 1}: ${(g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}${g.finished ? " (final)" : " (live)"}`);
-      if (!joining) record("grid", `m${n}-start`, `Map ${ml(n)} started`, n * 1000);
+      if (joining) joinStarted.maps.add(n);
+      if (!joinStarted.maps.has(n)) record("grid", `m${n}-start`, `Map ${ml(n)} started`, n * 1000);
       if (total > 0) { noteKills("grid", n, total, Date.now()); record("grid", `m${n}-k${total}`, `Map ${ml(n)}: ${total} total kills`, n * 1000 + total); }
       if (g.finished) record("grid", `m${n}-end`, `Map ${ml(n)} ended`, n * 1000 + 999);
     });
@@ -274,7 +277,7 @@
   function begin() {
     const id = ($("manual").value.trim() || $("pick").value).trim();
     if (!id) { $("status").textContent = "Choose a series or paste an id first."; return; }
-    watching = id; events = new Map(); logRows = []; teamNames = null; gridMapOrdinal = undefined; odMaps.clear();
+    watching = id; events = new Map(); logRows = []; teamNames = null; gridMapOrdinal = undefined; joinStarted = null; odMaps.clear();
     kills = { grid: new Map(), od: new Map() }; polls = 0; lastPoll = 0; maxGap = 0;
     draftLog = []; draftSeen = new Set(); facts = {};
     loadHeroes();
