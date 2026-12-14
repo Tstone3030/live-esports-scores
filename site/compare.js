@@ -98,6 +98,10 @@
 
   // ---- GRID ----
   let gridMapOrdinal; // ordinal (this session) of each GRID game, by index in games[]
+  // Maps are paired by their number within this session (the first map still being played when
+  // we started watching is 1), but shown with the real series number: Map 2 stays "Map 2" even
+  // when we joined during it.
+  const ml = (n) => n + (gridMapOrdinal ?? 0);
   async function pollGrid() {
     const d = await gql("/series-state", GRID_QUERY, { id: watching });
     const st = d.seriesState;
@@ -108,13 +112,16 @@
     // Anchor map numbers to the map being played when we started watching. Maps already over by
     // then are ignored (OpenDota's live feed no longer lists them), so a mid-series start still
     // pairs the right maps. If every started map is over, the next map becomes number 1.
+    const joining = gridMapOrdinal === undefined; // first poll of this watch
     if (gridMapOrdinal === undefined) {
       const firstOpen = games.findIndex((g) => !g.finished);
       gridMapOrdinal = firstOpen >= 0 ? firstOpen : games.length;
     }
     const lines = [`Series: <b>${st.teams.map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}</b> · started: <b>${st.started}</b> · finished: <b>${st.finished}</b>`,
       age != null ? `GRID <code>updatedAt</code> is <b>${dur(age)}</b> old` : ""];
-    if (st.started) record("grid", "series-start", "Series started", 0);
+    // Anything already started when we joined has no real start time to record: the time we first
+    // saw it is just when we began watching.
+    if (st.started && !joining) record("grid", "series-start", "Series started", 0);
     games.forEach((g, i) => {
       if (i < gridMapOrdinal) return; // finished before we started watching
       const n = i - gridMapOrdinal + 1;
@@ -125,16 +132,16 @@
       for (const a of acts) {
         const who = st.teams.find((t) => t.id === a.drafter?.id)?.name ?? a.drafter?.id ?? "?";
         if (!f.gridFirstAction) f.gridFirstAction = Date.now();
-        logDraft("grid", `g${n}-d${a.sequenceNumber}`, `Map ${n} #${a.sequenceNumber}: ${who} ${a.type} ${pretty(a.draftable?.name)}`);
+        logDraft("grid", `g${n}-d${a.sequenceNumber}`, `Map ${ml(n)} #${a.sequenceNumber}: ${who} ${a.type} ${pretty(a.draftable?.name)}`);
       }
       if (acts.length) lines.push(`Map ${i + 1} draft: <b>${acts.length}</b> actions so far`);
       if (!g.started) return;
       const sc = (g.teams ?? []).map((t) => t.score ?? 0);
       const total = sc.reduce((a, b) => a + b, 0);
       lines.push(`Map ${i + 1}: ${(g.teams ?? []).map((t) => `${t.name} ${t.score ?? 0}`).join(" – ")}${g.finished ? " (final)" : " (live)"}`);
-      record("grid", `m${n}-start`, `Map ${n} started`, n * 1000);
-      if (total > 0) { noteKills("grid", n, total, Date.now()); record("grid", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
-      if (g.finished) record("grid", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
+      if (!joining) record("grid", `m${n}-start`, `Map ${ml(n)} started`, n * 1000);
+      if (total > 0) { noteKills("grid", n, total, Date.now()); record("grid", `m${n}-k${total}`, `Map ${ml(n)}: ${total} total kills`, n * 1000 + total); }
+      if (g.finished) record("grid", `m${n}-end`, `Map ${ml(n)} ended`, n * 1000 + 999);
     });
     if (st.finished) record("grid", "series-end", "Series ended", 1e9);
     $("grid-now").innerHTML = lines.filter(Boolean).join("<br>");
@@ -170,31 +177,31 @@
       const f = fact(n);
       if (!f.odAppear) {
         f.odAppear = Date.now(); f.odAppearClock = g.game_time;
-        logDraft("od", `m${n}-appear`, `Map ${n}: game appeared in OpenDota's live feed (clock ${g.game_time}s)`);
+        logDraft("od", `m${n}-appear`, `Map ${ml(n)}: game appeared in OpenDota's live feed (clock ${g.game_time}s)`);
       }
       for (const p of g.players ?? []) {
         if (p.hero_id > 0 && !f.odHeroIds.has(p.hero_id)) {
           f.odHeroIds.add(p.hero_id);
           if (!f.odFirstHero) f.odFirstHero = Date.now();
-          logDraft("od", `m${n}-h${p.hero_id}`, `Map ${n}: hero locked ${heroName(p.hero_id)} (${p.team === 0 ? g.team_name_radiant : g.team_name_dire}, clock ${g.game_time}s)`);
+          logDraft("od", `m${n}-h${p.hero_id}`, `Map ${ml(n)}: hero locked ${heroName(p.hero_id)} (${p.team === 0 ? g.team_name_radiant : g.team_name_dire}, clock ${g.game_time}s)`);
         }
       }
       const total = (g.radiant_score ?? 0) + (g.dire_score ?? 0);
       const age = g.last_update_time ? Date.now() - g.last_update_time * 1000 : null;
       const ended = g.deactivate_time > 0;
-      lines.push(`Map ${n} (match ${g.match_id}): <b>${g.team_name_radiant} ${g.radiant_score} – ${g.dire_score} ${g.team_name_dire}</b> · clock <b>${dur(Math.max(g.game_time, 0) * 1000)}</b>${ended ? " · ended" : ""}` +
+      lines.push(`Map ${ml(n)} (match ${g.match_id}): <b>${g.team_name_radiant} ${g.radiant_score} – ${g.dire_score} ${g.team_name_dire}</b> · clock <b>${dur(Math.max(g.game_time, 0) * 1000)}</b>${ended ? " · ended" : ""}` +
         (age != null ? ` · feed row is <b>${dur(age)}</b> old` : ""));
       // Only trust a start we watched happen: the clock must have been at or below 0 first. A map
       // first seen with a positive clock was joined mid-game, or the feed showed a stale value
       // (one game appeared at 900s and was at -79s two minutes later), so its start is unknown.
       if (g.game_time <= 0) f.odPre = true;
-      if (g.game_time > 0 && f.odPre) record("od", `m${n}-start`, `Map ${n} started`, n * 1000);
+      if (g.game_time > 0 && f.odPre) record("od", `m${n}-start`, `Map ${ml(n)} started`, n * 1000);
       if (g.game_time > 0 && !f.odPre && !f.odJoinNote) {
         f.odJoinNote = true;
-        logDraft("od", `m${n}-joined`, `Map ${n}: first seen at clock ${g.game_time}s, so its start time is unknown (joined mid-map or stale value)`);
+        logDraft("od", `m${n}-joined`, `Map ${ml(n)}: first seen at clock ${g.game_time}s, so its start time is unknown (joined mid-map or stale value)`);
       }
-      if (total > 0) { noteKills("od", n, total, Date.now()); record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
-      if (ended) record("od", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
+      if (total > 0) { noteKills("od", n, total, Date.now()); record("od", `m${n}-k${total}`, `Map ${ml(n)}: ${total} total kills`, n * 1000 + total); }
+      if (ended) record("od", `m${n}-end`, `Map ${ml(n)} ended`, n * 1000 + 999);
     }
     $("od-now").innerHTML = lines.join("<br>") + (stale ? "<br><i>Showing a saved copy: the Worker couldn't refresh OpenDota just now.</i>" : "");
   }
@@ -235,7 +242,7 @@
     $("draft-sum").replaceChildren(...Object.keys(facts).sort((a, b) => a - b).map((n) => {
       const f = facts[n], div = document.createElement("div");
       const st = events.get(`m${n}-start`);
-      div.innerHTML = `<b>Map ${n}</b> · GRID: first draft action seen <b>${at(f.gridFirstAction)}</b> (${f.gridDraftCount ?? 0} actions so far) · ` +
+      div.innerHTML = `<b>Map ${ml(n)}</b> · GRID: first draft action seen <b>${at(f.gridFirstAction)}</b> (${f.gridDraftCount ?? 0} actions so far) · ` +
         `<code>startedAt</code> <b>${at(f.gridStartedAt)}</b> · first showed started <b>${at(st?.grid)}</b> · ` +
         `OpenDota: game appeared <b>${at(f.odAppear)}</b>${f.odAppear ? ` (clock ${f.odAppearClock}s)` : ""} · first hero lock <b>${at(f.odFirstHero)}</b> (${f.odHeroIds.size}/10 heroes) · first showed started <b>${at(st?.od)}</b>`;
       return div;
