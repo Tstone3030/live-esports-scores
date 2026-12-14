@@ -21,6 +21,7 @@
     want: function () { return false; }, // set by the page: is anything on screen worth polling for?
     onChange: function () {}, // set by the page: re-render after new data
     get on() { return on; },
+    helpers: { norm: function (n) { return norm(n); }, exact: function (a, b) { return exact(a, b); }, loose: function (a, b) { return loose(a, b); } },
     set: function (v) {
       on = !!v;
       try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (e) { /* ignore */ }

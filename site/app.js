@@ -253,15 +253,17 @@ function syncToolbar() {
 
 // Dota 2 rows get OpenDota's numbers laid over GRID's. lastRows itself keeps GRID's data only.
 function overlayRow(r) {
-  if (active !== "dota2" || !r.st) return r;
-  const st = window.ODOverlay.apply(r.s, r.st);
+  if (active !== "dota2") return r;
+  const st = shownState(r.s, r.st, "dota2");
   return st === r.st ? r : { ...r, st, k: statusOf(r.s, st, Date.now()) };
 }
 // TEMPORARY (remove at launch): one line saying whether OpenDota is covering a Dota 2 match.
 function odStatusLine(series, st) {
   return el("div", "od-status", window.ODOverlay.status(series, st));
 }
-const shownState = (series, st, game) => (game === "dota2" ? window.ODOverlay.apply(series, st) : st);
+// Dota 2 only: OpenDota's finished maps fill what GRID has no stats for, then its live feed is
+// laid over any map still in progress. Neither ever changes the GRID data itself.
+const shownState = (series, st, game) => (game === "dota2" ? window.ODOverlay.apply(series, window.ODFallback.apply(series, st)) : st);
 
 function renderRows() {
   const list = $("#list");
@@ -718,11 +720,15 @@ function renderDetail(st) {
     }
   }
   const odGame = typeof view === "number" ? st.games?.[view]?.od : null;
-  if (odGame) cap.append(el("div", "status stats-note", odGame.ended
+  if (odGame) cap.append(el("div", "status stats-note", odGame.fallback
+    ? "GRID has no player stats for this map, so they come from OpenDota."
+    : odGame.ended
     ? "OpenDota reports this map is over. GRID's final score and player stats will follow."
     : odGame.noGridStats ? "Kills and clock are from OpenDota. GRID hasn't started sending this map yet, so there are no player stats."
     : "Kills and clock are from OpenDota, which runs about 4 minutes ahead of GRID. Player stats are GRID's and may lag."));
   cap.append(boxscore(game, view, teams, selected.series));
+  if (st.od?.fallback && !st.updatedAt) cap.append(el("div", "status cap-foot", "GRID has no data for this match. Stats from OpenDota."));
+  else if (st.od?.fallback && st.od.maps?.length) cap.append(el("div", "status cap-foot", `Map ${st.od.maps.join(", ")} stats from OpenDota.`));
   if (st.updatedAt) {
     const foot = el("div", "status cap-foot", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
     if (!st.finished) foot.append(document.createTextNode(" · "), tickSpan((Date.now() - Date.parse(st.updatedAt)) / 1000, 1, "age"));
@@ -742,17 +748,19 @@ async function refreshDetail() {
       st = keepStats(d.seriesState);
       if (st?.finished) detailCache.set(selected.series.id, st);
     }
-    if (!st) throw new Error("No stats available for this match yet");
-    lastDetail.set(selected.series.id, { st, at: new Date() });
+    if (selected.game === "dota2") window.ODFallback.consider([{ s: selected.series, st }]);
     const shown = shownState(selected.series, st, selected.game);
+    if (!shown) throw new Error("No stats available for this match yet");
+    lastDetail.set(selected.series.id, { st, at: new Date() });
     checkSounds(selected.series.id, shown, selected.game);
     list.replaceChildren(renderDetail(shown));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     const prev = lastDetail.get(selected.series.id);
-    if (prev) {
+    const shownPrev = prev && shownState(selected.series, prev.st, selected.game);
+    if (shownPrev) {
       // Keep showing the last good stats instead of an error; the next poll retries.
-      const view = renderDetail(shownState(selected.series, prev.st, selected.game));
+      const view = renderDetail(shownPrev);
       view.prepend(el("p", "error", `Reconnecting… showing stats from ${prev.at.toLocaleTimeString()}`));
       list.replaceChildren(view);
       return;
@@ -927,6 +935,7 @@ async function refresh() {
     await mapLimit(mostRecentFirst, CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
     const states = series.map((s) => stateById.get(s.id) ?? null);
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
+    if (active === "dota2") window.ODFallback.consider(lastRows);
     syncToolbar();
     renderRows();
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
@@ -969,13 +978,16 @@ window.ODOverlay.want = () => {
 };
 window.ODOverlay.onChange = () => {
   if (selected) {
+    if (selected.game !== "dota2") return;
     const prev = lastDetail.get(selected.series.id);
-    if (!prev || selected.game !== "dota2") return;
+    if (!prev) return refreshDetail(); // nothing was shown yet; OpenDota's data may fill it now
     const shown = shownState(selected.series, prev.st, selected.game);
+    if (!shown) return;
     checkSounds(selected.series.id, shown, selected.game);
     $("#list").replaceChildren(renderDetail(shown));
   } else if (active === "dota2") renderRows();
 };
+window.ODFallback.onChange = window.ODOverlay.onChange;
 document.querySelectorAll("[data-od-toggle]").forEach((b) =>
   b.addEventListener("click", () => {
     window.ODOverlay.set(!window.ODOverlay.on);

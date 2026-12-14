@@ -103,8 +103,11 @@ export default {
       return new Response(JSON.stringify(snap), { headers: { "Content-Type": "application/json", ...NO_STORE } });
     }
 
-    // ---- OpenDota live feed: one shared copy for every viewer, with a daily call cap ----
-    if (request.method === "GET" && url.pathname === "/opendota/live") {
+    // ---- OpenDota: the live feed (one shared copy for every viewer), plus recent pro matches,
+    // one finished match and the hero list for the finished-match fallback. All of it goes
+    // through one daily call cap. ----
+    const od = request.method === "GET" ? /^\/opendota\/(live|pro|heroes|match\/(\d{6,12}))$/.exec(url.pathname) : null;
+    if (od) {
       const origin = request.headers.get("Origin");
       if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
         track(env, ctx, request, { blocked_requests: 1 }, false);
@@ -116,7 +119,8 @@ export default {
         });
       }
       track(env, ctx, request, { requests: 1 });
-      const r = await statsStub(env).openDotaLive();
+      const stub = statsStub(env);
+      const r = od[1] === "live" ? await stub.openDotaLive() : await stub.openDotaData(od[2] ? "match" : od[1], od[2]);
       return new Response(r.body, {
         status: r.status,
         headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.note ? { "X-Data-Note": r.note } : {}) },
