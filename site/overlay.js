@@ -129,27 +129,41 @@
   // after one we already numbered is the next map. The first time we see a series we have no
   // history: start from GRID's count of finished maps, and if GRID's open map has a clock that is
   // far ahead of OpenDota's newest game, OpenDota has already moved on to the following map.
+  // A game that is already over the first time we see it was played before we started watching
+  // (the feed keeps finished games for over an hour), so it is not numbered as a new map. The one
+  // exception: GRID still has a started, unfinished map and the game ended recently with at least
+  // as many kills as GRID shows, which is GRID simply running behind.
   function assign(s, st, games) {
+    var over = function (g) { return g.deactivate_time > 0; };
     var fresh = games.filter(function (g) { return !s.idx.has(g.match_id); });
     if (!fresh.length) return;
     if (s.idx.size) {
       var next = Math.max.apply(null, Array.from(s.idx.values())) + 1;
-      fresh.forEach(function (g) { s.idx.set(g.match_id, next++); });
+      fresh.filter(function (g) { return !over(g); }).forEach(function (g) { s.idx.set(g.match_id, next++); });
       return;
     }
     var gg = (st && st.games) || [];
     var finished = gg.filter(function (g) { return g.finished; }).length;
-    var last = finished + 1;
     var open = gg[finished];
-    var newest = games[games.length - 1];
+    var gridKills = open ? (open.teams || []).reduce(function (n, t) { return n + (typeof t.kills === "number" ? t.kills : typeof t.score === "number" ? t.score : 0); }, 0) : 0;
+    var cands = fresh.filter(function (g) { return !over(g); });
+    if (!cands.length) {
+      var recent = fresh.filter(function (g) {
+        return g.last_update_time && Date.now() / 1000 - g.last_update_time <= 20 * 60 && (g.radiant_score || 0) + (g.dire_score || 0) >= gridKills;
+      });
+      if (!(open && open.started && !open.finished) || !recent.length) return;
+      s.idx.set(recent[recent.length - 1].match_id, finished + 1);
+      return;
+    }
+    var last = finished + 1;
+    var newest = cands[cands.length - 1];
     var ahead = false;
     if (open && open.started) {
       if (open.clock && typeof open.clock.currentSeconds === "number" && newest.game_time < open.clock.currentSeconds - 60) ahead = true;
-      var gridKills = (open.teams || []).reduce(function (n, t) { return n + (typeof t.kills === "number" ? t.kills : typeof t.score === "number" ? t.score : 0); }, 0);
       if ((newest.radiant_score || 0) + (newest.dire_score || 0) < gridKills) ahead = true; // kills only go up
     }
     if (ahead) last += 1;
-    games.forEach(function (g, i) { s.idx.set(g.match_id, Math.max(1, last - (games.length - 1 - i))); });
+    cands.forEach(function (g, i) { s.idx.set(g.match_id, Math.max(1, last - (cands.length - 1 - i))); });
   }
 
   // Counts consecutive polls saying a map is over: either the game is flagged ended or it has
@@ -166,7 +180,10 @@
         var over = g ? g.deactivate_time > 0 : rec.wasLive;
         if (fetched && !stale) rec.over = over ? rec.over + 1 : 0;
         s.seen.set(id, rec);
-        if (rec.over >= END_CHECKS) s.ended.set(id, Date.now());
+        // When the map really ended: a finished game's row last updates as it ends (its deactivate
+        // time comes much later), so that is the clock the fallback waits on.
+        var row = g || s.last.get(id);
+        if (rec.over >= END_CHECKS) s.ended.set(id, row && row.last_update_time ? Math.min(row.last_update_time * 1000, Date.now()) : Date.now());
       });
     });
   }
@@ -213,7 +230,7 @@
         finished: ended,
         teams: teams,
         clock: { currentSeconds: g.game_time + (ended ? 0 : age), ticking: !ended, ticksBackwards: false },
-        od: { ended: ended, at: g.last_update_time ? g.last_update_time * 1000 : feedAt, stale: stale, noGridStats: !base },
+        od: { ended: ended, at: g.last_update_time ? g.last_update_time * 1000 : feedAt, stale: stale, noGridStats: !base, matchId: g.match_id, endedAt: ended ? s.ended.get(g.match_id) : null },
       });
       out.games[i] = next;
       changed = true;
@@ -227,6 +244,13 @@
     }
     if (!out.started && out.games.some(function (g) { return g.started; })) out.started = true;
     out.od = { at: feedAt };
+    return out;
+  };
+
+  // Maps this series has had OpenDota end while we watched: [{ n, matchId, endedAt }].
+  api.knownMatches = function (seriesId) {
+    var s = perSeries.get(seriesId), out = [];
+    if (s) s.ended.forEach(function (at, id) { if (s.idx.has(id)) out.push({ n: s.idx.get(id), matchId: id, endedAt: at }); });
     return out;
   };
 

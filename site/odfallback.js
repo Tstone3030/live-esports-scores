@@ -7,7 +7,12 @@
 (function () {
   var H = window.ODOverlay.helpers;
   var WORKER = window.CONFIG.WORKER_URL;
-  var DUE_GRACE_MS = 30 * 60e3; // give GRID this long past the scheduled start before looking elsewhere
+  // OpenDota only takes over a map once it ended this long ago and GRID still has no player stats
+  // for it. GRID runs about 5 minutes behind, so this leaves it that long plus a margin. GRID's own
+  // stats always win the moment they appear, so a map filled early is replaced, never kept.
+  var WAIT_MS = 6 * 60e3;
+  var LIVE_RETRY_MS = 60e3; // a map OpenDota ended but hasn't finished processing: ask again each minute
+  var LOOKAHEAD_MS = 60 * 60e3; // only look for series due within this long (an early start is possible)
   var PRO_REFRESH_MS = 5 * 60e3; // look for new matches at most this often
   var RETRY_MS = 5 * 60e3; // a map OpenDota hasn't finished processing is asked for again after this
   var MATCHES_MAX = 80;
@@ -42,11 +47,16 @@
     return !ps.length || ps.every(function (p) { return !p.kills && !p.deaths && !p.killAssistsGiven; });
   };
 
+  // When a map from OpenDota's recent pro matches really ended. Its start_time includes the draft
+  // (about 15 minutes before the horn), so add that back or maps would look older than they are.
+  var endOf = function (m) { return (m.start_time + m.duration + 15 * 60) * 1000; };
+  var waited = function (endedAt) { return Date.now() - endedAt >= WAIT_MS; };
+
   // What is missing: "series" (GRID has no maps at all), "maps" (finished maps without player
-  // stats) or false. Never before the series is well past its scheduled start.
+  // stats) or false. The schedule only decides when to start looking, never what GRID may be missing.
   function need(series, st) {
     var due = Date.parse(series.startTimeScheduled);
-    if (!due || Date.now() < due + DUE_GRACE_MS) return false;
+    if (!due || Date.now() < due - LOOKAHEAD_MS) return false;
     if (!st || !st.started || !(st.games || []).some(function (g) { return g.started; })) return "series";
     return (st.games || []).some(function (g) { return g.finished && gameNoStats(g); }) ? "maps" : false;
   }
@@ -145,6 +155,10 @@
     var ms = ids.map(function (id) { return matches[id]; });
 
     if (kind === "series") {
+      var ready = 0; // maps in play order that have waited long enough; stop at the first that hasn't
+      while (ready < ms.length && waited(endOf(ms[ready]))) ready++;
+      ms = ms.slice(0, ready);
+      if (!ms.length) return st;
       var base = (series.teams || []).map(function (t) { return { id: t.baseInfo.id, name: t.baseInfo.name }; });
       var games = [];
       for (var i = 0; i < ms.length; i++) {
@@ -170,8 +184,11 @@
     var out = Object.assign({}, st, { games: st.games.slice() });
     var filled = [];
     st.games.forEach(function (g, i) {
-      if (!g.finished || !gameNoStats(g) || !ms[i]) return;
-      var cand = toGame(series, ms[i], i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }));
+      if (!g.finished || !gameNoStats(g)) return;
+      var known = window.ODOverlay.knownMatches(series.id).filter(function (k) { return k.n === i + 1 && matches[k.matchId]; })[0];
+      var m = known ? matches[known.matchId] : ms[i];
+      if (!m || !waited(known ? known.endedAt : endOf(m))) return;
+      var cand = toGame(series, m, i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }));
       if (!cand) return;
       var clash = (g.teams || []).some(function (t, j) {
         var c = cand.teams[j];
@@ -193,6 +210,34 @@
     return out;
   };
 
+  // A map OpenDota ended during a live series while GRID still has zeros (or hasn't finished it):
+  // fill its players from OpenDota's match, using the match id the live feed gave us.
+  api.fillEnded = function (series, st) {
+    if (!st || !heroes || st.finished) return st;
+    var out = null;
+    var filled = [];
+    (st.games || []).forEach(function (g, i) {
+      var o = g.od;
+      if (!o || !o.ended || !o.matchId || o.fallback || !gameNoStats(g) || !matches[o.matchId] || !waited(o.endedAt || 0)) return;
+      var cand = toGame(series, matches[o.matchId], i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }));
+      if (!cand) return;
+      out = out || Object.assign({}, st, { games: st.games.slice() });
+      out.games[i] = Object.assign({}, g, {
+        teams: g.teams.map(function (t, j) { return Object.assign({}, t, { players: cand.teams[j].players, score: Math.max(t.score || 0, cand.teams[j].score), kills: Math.max(t.kills || 0, cand.teams[j].kills) }); }),
+        od: Object.assign({}, o, { fallback: true }),
+      });
+      filled.push(i + 1);
+    });
+    if (!out) return st;
+    var started = out.games.filter(function (g) { return g.started; });
+    if (started.length && started.every(function (g) { return g.od && g.od.fallback; })) {
+      var tot = totals(started, st.teams.map(function (t) { return t.id; }));
+      out.teams = st.teams.map(function (t, i) { return Object.assign({}, t, { players: tot[i] }); });
+    }
+    out.od = Object.assign({}, st.od, { fallback: true, maps: (st.od && st.od.maps || []).concat(filled) });
+    return out;
+  };
+
   async function get(path) {
     var res = await fetch(WORKER + path);
     return { status: res.status, json: res.status === 200 || res.status === 202 ? await res.json() : null };
@@ -205,7 +250,17 @@
       var d = api.apply(r.s, r.st); // a series already completed from saved maps needs no new look
       return !(d !== r.st && d && d.finished);
     });
-    if (!todo.length || busy) return;
+    // Maps OpenDota ended while we watched, that GRID still has no stats for: fetch by match id.
+    var live = [];
+    rows.forEach(function (r) {
+      window.ODOverlay.knownMatches(r.s.id).forEach(function (k) {
+        var g = r.st && r.st.games && r.st.games[k.n - 1];
+        if (matches[k.matchId] || !waited(k.endedAt) || retryAt.get(k.matchId) > Date.now()) return;
+        if (g && g.finished && !gameNoStats(g)) return; // GRID has it: nothing to fill
+        live.push(k.matchId);
+      });
+    });
+    if ((!todo.length && !live.length) || busy) return;
     busy = true;
     var changed = false;
     try {
@@ -215,7 +270,12 @@
         else retryAt.set("heroes", Date.now() + RETRY_MS); // e.g. the Worker hasn't been updated yet
       }
       if (!heroes) return; // hero names are needed to show a map
-      if (Date.now() - proAt > PRO_REFRESH_MS && !(retryAt.get("pro") > Date.now())) {
+      for (var lid of live) {
+        var lm = await get("/opendota/match/" + lid);
+        if (lm.status === 200 && lm.json) { remember(lm.json); changed = true; }
+        else retryAt.set(lid, Date.now() + LIVE_RETRY_MS);
+      }
+      if (todo.length && Date.now() - proAt > PRO_REFRESH_MS && !(retryAt.get("pro") > Date.now())) {
         var p = await get("/opendota/pro");
         if (p.json) { proRows = p.json; proAt = Date.now(); }
         else retryAt.set("pro", Date.now() + RETRY_MS);

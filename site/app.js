@@ -261,9 +261,11 @@ function overlayRow(r) {
 function odStatusLine(series, st) {
   return el("div", "od-status", window.ODOverlay.status(series, st));
 }
-// Dota 2 only: OpenDota's finished maps fill what GRID has no stats for, then its live feed is
-// laid over any map still in progress. Neither ever changes the GRID data itself.
-const shownState = (series, st, game) => (game === "dota2" ? window.ODOverlay.apply(series, window.ODFallback.apply(series, st)) : st);
+// Dota 2 only: OpenDota's finished maps fill what GRID has no stats for, its live feed is laid over
+// any map still in progress, and a map it ended gets its players once OpenDota has them. None of
+// this ever changes the GRID data itself, and GRID's own stats win as soon as they exist.
+const shownState = (series, st, game) =>
+  game === "dota2" ? window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st))) : st;
 
 function renderRows() {
   const list = $("#list");
