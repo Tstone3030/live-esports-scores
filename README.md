@@ -1,30 +1,26 @@
 # Live Esports Scores
 
-Static site (GitHub Pages) showing live Dota 2 and CS2 scores from GRID, plus a Multi-Stream page (`site/multistream.html`) that plays Twitch, Kick and YouTube streams side by side using each platform's own embedded player.
+A website for following esports as it happens, with two parts: live scoring and a multi-stream viewer.
+
+## Live scores
+
+Live scores and box scores for **Dota 2**, **CS2** and **Valorant**.
+
+- **Match list.** Each game has its own page of matches, grouped into live now, starting soon, later and finished, with the tournament name, the series score and the score of each map. Filter by tournament or search by team.
+- **Box scores.** Open any match to see player stats for the whole series, all maps combined, or each map on its own. CS2 shows kills with headshots, deaths, assists, damage, first bloods and AWP kills. Valorant shows the same with Operator kills, plus agents and credits. The round-by-round score and round timer update as the match goes on.
+- **Share a box score.** Copy or save an image of any box score, laid out to read clearly in a screenshot.
+- **Sound alerts.** Optional sounds when a round or a map ends, only while you have that match open.
+- **Night mode** for the whole site.
+
+Match data comes from GRID. Live data runs a few minutes behind the broadcast.
+
+## Multi-stream
+
+A page for watching several streams at once. Add Twitch, Kick and YouTube streams side by side on the same page by pasting a link or a channel name. Remove streams or drag them to reorder, and choose from several arrangements, or let **Auto** pick the one that makes the pictures biggest. Streams play in each platform's own official player.
+
+## Layout
 
 ```
-site/    static frontend, deployed by .github/workflows/pages.yml
-worker/  Cloudflare Worker proxy that holds the GRID API key
+site/    the website (static pages)
+worker/  the small server that talks to the data providers
 ```
-
-The browser never sees the key: the site calls the Worker, which adds `x-api-key`
-and forwards read-only GraphQL queries to GRID, with a 5s edge cache.
-
-## Setup
-
-1. Deploy the proxy:
-   ```bash
-   cd worker
-   npx wrangler secret put GRID_API_KEY
-   npx wrangler deploy
-   ```
-   Then set `ALLOWED_ORIGIN` in `wrangler.toml` to your Pages origin.
-2. Put the Worker URL in `site/config.js`.
-3. Repo Settings → Pages → Source: **GitHub Actions**. Push to `main` to deploy.
-
-## Notes
-
-- Endpoints and field names in `site/queries.js` were checked against GRID's Central Data and Series State schema docs and introspection through the proxy.
-- The site looks up the Dota 2 and CS2 title IDs from Central Data. If your key's tier doesn't include a title, the page says so.
-- Check your GRID tier's usage terms, rate limits and any live-data delay before making the site public. Polling defaults to 30s (`site/config.js`).
-- Redeploy the Worker (`npx wrangler deploy` from `worker/`) after changing anything in `worker/`.
