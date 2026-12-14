@@ -39,6 +39,7 @@ function cors(env, request) {
     "Access-Control-Allow-Origin": ok ? (allowed === "*" ? "*" : origin) : "null",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Expose-Headers": "X-Data-Note",
     "Vary": "Origin",
   };
 }

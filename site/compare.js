@@ -143,8 +143,15 @@
   // ---- OpenDota ----
   const odMaps = new Map(); // match_id -> session ordinal
   async function pollOpenDota() {
-    const res = await fetch("https://api.opendota.com/api/live");
-    if (!res.ok) throw new Error(`OpenDota request failed (${res.status})`);
+    // Through our Worker: it holds the API key, shares one copy of the feed between viewers
+    // (refreshed at most every 15s) and enforces the daily call cap.
+    const res = await fetch(CONFIG.WORKER_URL + "/opendota/live");
+    if (!res.ok) {
+      let why = "";
+      try { why = (await res.json()).error ?? ""; } catch { /* not JSON */ }
+      throw new Error(`OpenDota route failed (${res.status})${why ? ": " + why : ""}`);
+    }
+    const stale = res.headers.get("X-Data-Note") === "stale";
     const all = await res.json();
     if (!teamNames) { $("od-now").textContent = "Waiting for GRID to report the team names…"; return; }
     const [a, b] = teamNames;
@@ -189,7 +196,7 @@
       if (total > 0) { noteKills("od", n, total, Date.now()); record("od", `m${n}-k${total}`, `Map ${n}: ${total} total kills`, n * 1000 + total); }
       if (ended) record("od", `m${n}-end`, `Map ${n} ended`, n * 1000 + 999);
     }
-    $("od-now").innerHTML = lines.join("<br>");
+    $("od-now").innerHTML = lines.join("<br>") + (stale ? "<br><i>Showing a saved copy: the Worker couldn't refresh OpenDota just now.</i>" : "");
   }
 
   // ---- Rendering ----
