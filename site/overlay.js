@@ -21,7 +21,7 @@
     want: function () { return false; }, // set by the page: is anything on screen worth polling for?
     onChange: function () {}, // set by the page: re-render after new data
     get on() { return on; },
-    helpers: { norm: function (n) { return norm(n); }, exact: function (a, b) { return exact(a, b); }, loose: function (a, b) { return loose(a, b); } },
+    helpers: { norm: function (n) { return norm(n); }, exact: function (a, b) { return exact(a, b); }, loose: function (a, b) { return loose(a, b); }, sides: function (n, r, d) { return sides(n, r, d); }, oneSide: function (n, r, d) { return oneSide(n, r, d); } },
     set: function (v) {
       on = !!v;
       try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (e) { /* ignore */ }
@@ -34,9 +34,51 @@
     },
   };
 
-  var norm = function (n) { return String(n == null ? "" : n).toLowerCase().replace(/[^a-z0-9]/g, ""); };
+  var rawNorm = function (n) { return String(n == null ? "" : n).toLowerCase().replace(/[^a-z0-9]/g, ""); };
+  var aliasOf = {}; // normalised spelling -> the first spelling of its row in aliases.js
+  (window.TEAM_ALIASES || []).forEach(function (row) { row.forEach(function (n) { aliasOf[rawNorm(n)] = rawNorm(row[0]); }); });
+  var norm = function (n) { var r = rawNorm(n); return aliasOf[r] || r; };
   var exact = function (a, b) { a = norm(a); b = norm(b); return !!a && a === b; };
   var loose = function (a, b) { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0); };
+
+  // Which side of an OpenDota game (radiant / dire) is each of GRID's two teams on? A team that
+  // matches by name picks its side; when only one team matches, the other is simply the other side.
+  // Returns null when neither matches or both land on the same side.
+  var sideOne = function (name, rad, dire) {
+    if (exact(name, rad)) return "radiant";
+    if (exact(name, dire)) return "dire";
+    var lr = loose(name, rad), ld = loose(name, dire);
+    return lr && !ld ? "radiant" : ld && !lr ? "dire" : null;
+  };
+  var sides = function (names, rad, dire) {
+    var a = sideOne(names[0], rad, dire), b = sideOne(names[1], rad, dire);
+    var other = function (s) { return s === "radiant" ? "dire" : "radiant"; };
+    if (a && !b) b = other(a);
+    else if (b && !a) a = other(b);
+    return a && b && a !== b ? [a, b] : null;
+  };
+  // "LVL UP" is "Level UP" with letters dropped: the shorter name's letters appear, in order, in the
+  // longer one, starting with the same letter ("NAVI" / "Natus Vincere" too). A different team's name won't.
+  var abbrev = function (a, b) {
+    a = norm(a); b = norm(b);
+    if (!a || !b || a === b) return false;
+    var s = a.length <= b.length ? a : b, l = s === a ? b : a;
+    if (s.length < 3 || s.charAt(0) !== l.charAt(0)) return false;
+    var i = 0;
+    for (var j = 0; j < l.length && i < s.length; j++) if (l.charAt(j) === s.charAt(i)) i++;
+    return i === s.length;
+  };
+  // One of GRID's teams matches an OpenDota side exactly and the other is an abbreviation-style
+  // spelling of the opposite side ("LVL UP" / "Level UP"). Only trusted together with a unique
+  // series and a matching time, never on its own.
+  var oneSide = function (names, rad, dire) {
+    for (var i = 0; i < 2; i++) {
+      var me = names[i], other = names[1 - i];
+      if (exact(me, rad) && abbrev(other, dire)) return true;
+      if (exact(me, dire) && abbrev(other, rad)) return true;
+    }
+    return false;
+  };
 
   function stateFor(id) {
     var s = perSeries.get(id);
@@ -70,6 +112,15 @@
       var keys = {};
       hit.forEach(function (g) { keys[[norm(g.team_name_radiant), norm(g.team_name_dire)].sort().join("|")] = 1; });
       if (Object.keys(keys).length > 1) return [];
+    }
+    if (!hit.length) {
+      // One team matches and the other is spelled differently. Accept only when a single live
+      // pairing involves that team and the game started near the series' scheduled time.
+      var cand = ok.filter(function (g) { return oneSide(names, g.team_name_radiant, g.team_name_dire) && (!due || !g.activate_time || g.activate_time * 1000 < due + 8 * 3600e3); });
+      var pairs = {};
+      cand.forEach(function (g) { pairs[[norm(g.team_name_radiant), norm(g.team_name_dire)].sort().join("|")] = 1; });
+      if (Object.keys(pairs).length !== 1) return [];
+      hit = cand;
     }
     return hit.sort(function (a, b) { return Number(a.match_id) - Number(b.match_id); });
   }
@@ -147,8 +198,11 @@
       var ended = s.ended.has(g.match_id);
       if (!base && !(g.game_time > 0)) return; // a map still in its draft is not a map yet
       var age = g.last_update_time ? Math.min(Math.max(Date.now() / 1000 - g.last_update_time, 0), MAX_AGE_COMP) : 0;
-      var teams = ((base && base.teams) || seriesNames(series, st).map(function (nm) { return { name: nm, players: [] }; })).map(function (t) {
-        var side = exact(t.name, g.team_name_radiant) || (!exact(t.name, g.team_name_dire) && loose(t.name, g.team_name_radiant)) ? "radiant" : "dire";
+      var teamList = (base && base.teams) || seriesNames(series, st).map(function (nm) { return { name: nm, players: [] }; });
+      var sd = sides(teamList.map(function (t) { return t.name; }), g.team_name_radiant, g.team_name_dire);
+      if (teamList.length !== 2 || !sd) return; // can't tell which team is which: leave it to GRID
+      var teams = teamList.map(function (t, ti) {
+        var side = sd[ti];
         var kills = side === "radiant" ? g.radiant_score : g.dire_score;
         var cur = typeof t.kills === "number" ? t.kills : typeof t.score === "number" ? t.score : 0;
         var v = Math.max(cur, kills || 0); // kills only go up, so never show fewer than GRID has

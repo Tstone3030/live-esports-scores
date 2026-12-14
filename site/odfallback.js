@@ -68,6 +68,18 @@
       hit.forEach(function (m) { keys[[H.norm(m.radiant_name), H.norm(m.dire_name)].sort().join("|")] = 1; });
       if (Object.keys(keys).length > 1) return [];
     }
+    if (!hit.length) {
+      // One team matches and the other is spelled differently ("LVL UP" / "Level UP"). Accept
+      // only when exactly one series in the window involves the matched team and its first map
+      // started within 90 minutes of the scheduled time.
+      var first = {}; // series -> start of its first map
+      var rows = inWindow.filter(function (m) { return H.oneSide(names, m.radiant_name, m.dire_name); });
+      rows.forEach(function (m) { var k = m.series_id || "m" + m.match_id; first[k] = Math.min(first[k] || Infinity, m.start_time * 1000); });
+      var near = Object.keys(first).filter(function (k) { return Math.abs(first[k] - due) <= 90 * 60e3; });
+      if (near.length !== 1) return [];
+      var cand = rows.filter(function (m) { return String(m.series_id || "m" + m.match_id) === near[0]; });
+      hit = cand;
+    }
     var groups = {};
     hit.forEach(function (m) { (groups[m.series_id || 0] = groups[m.series_id || 0] || []).push(m); });
     var best = null;
@@ -92,15 +104,8 @@
   function toGame(series, m, n, baseTeams) {
     var teams = baseTeams || (series.teams || []).map(function (t) { return { id: t.baseInfo.id, name: t.baseInfo.name }; });
     if (teams.length !== 2) return null;
-    var side = function (t) {
-      if (H.exact(t.name, m.radiant_name)) return "radiant";
-      if (H.exact(t.name, m.dire_name)) return "dire";
-      if (H.loose(t.name, m.radiant_name) && !H.loose(t.name, m.dire_name)) return "radiant";
-      if (H.loose(t.name, m.dire_name) && !H.loose(t.name, m.radiant_name)) return "dire";
-      return null;
-    };
-    var sides = teams.map(side);
-    if (!sides[0] || !sides[1] || sides[0] === sides[1]) return null;
+    var sides = H.sides(teams.map(function (t) { return t.name; }), m.radiant_name, m.dire_name);
+    if (!sides) return null;
     return {
       id: "od-" + m.match_id, sequenceNumber: n, started: true, finished: true, map: null, clock: null,
       od: { fallback: true, ended: true },
