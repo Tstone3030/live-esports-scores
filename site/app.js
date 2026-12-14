@@ -316,6 +316,9 @@ function table(headers, rows) {
 // CS2 kills with headshots in parentheses, e.g. 42(12).
 const kHs = (p) => (p.kills == null ? null : p.headshots == null ? p.kills : `${p.kills}(${p.headshots})`);
 
+// True when every player counter of a game is zero or missing (GRID sent no player stats for it).
+const gameAllZero = (g) => (g.teams ?? []).flatMap((t) => t.players ?? []).every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt);
+
 // CS2 round segments of a game (all segments when none are typed as rounds).
 function roundsOf(g) {
   const segs = g.segments ?? [];
@@ -687,7 +690,11 @@ function renderDetail(st) {
     const played = src.some((g) => roundsOf(g).some((r) => r.finished) || (g.teams ?? []).some((t) => t.score > 0));
     if (played && all.length && all.every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt)) {
       teams = teams.map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, kills: null, deaths: null, killAssistsGiven: null, damageDealt: null, headshots: null })) }));
-      cap.append(el("div", "status stats-note", "GRID isn't sending player kills, deaths, assists or damage for this match, so those show as –. Scores and rounds are unaffected."));
+      cap.append(el("div", "status stats-note", `GRID isn't sending player kills, deaths, assists or damage for ${typeof view === "number" ? "this map" : "this match"}, so those show as –. Scores and rounds are unaffected.`));
+    } else if (view === "total" || view === "combo") {
+      // Finished maps were restored above, but a map in progress whose numbers GRID dropped is left out.
+      const lost = src.map((g, i) => ({ g, n: (st.games ?? []).indexOf(g) + 1 })).filter(({ g }) => g.started && !g.finished && gameAllZero(g));
+      if (lost.length) cap.append(el("div", "status stats-note", `Map ${lost.map((x) => x.n).join(", ")} is in progress and GRID isn't sending its player stats, so these totals only include finished maps.`));
     }
   }
   cap.append(boxscore(game, view, teams, selected.series));
@@ -774,10 +781,11 @@ function rememberFinished(id, st) {
   try { localStorage.setItem(FINISHED_KEY, JSON.stringify(Object.fromEntries(finishedStates))); } catch { /* full or blocked */ }
 }
 // GRID can zero every player counter mid-series, even for maps that already finished. Per-game
-// player counters only ever go up, so keep the highest value seen per player and game in this
-// browser, and fall back to it when a later snapshot reports less. Series totals are rebuilt
-// from the per-game numbers.
-const STATS_KEY = "playerStats.v1";
+// player counters only go up, so for each FINISHED map keep the highest value seen per player in
+// this browser, and fall back to it when a later snapshot reports less. Series totals are rebuilt
+// from the finished maps only. A map still in progress is never saved or restored: if GRID loses
+// its numbers, they are lost rather than mixed into the totals as a half-played map.
+const STATS_KEY = "playerStats.v2";
 const STATS_MAX = 40;
 const STAT_FIELDS = ["kills", "deaths", "killAssistsGiven", "damageDealt", "headshots"];
 let statsCache = {};
@@ -787,6 +795,7 @@ function keepStats(st) {
   const mine = (statsCache[st.id] ??= {});
   let changed = false;
   for (const g of st.games) {
+    if (!g.finished) continue;
     const seen = (mine[g.id] ??= {});
     for (const t of g.teams ?? []) for (const p of t.players ?? []) {
       const prev = (seen[p.id] ??= {});
@@ -800,7 +809,7 @@ function keepStats(st) {
   for (const t of st.teams ?? []) for (const p of t.players ?? []) {
     for (const f of STAT_FIELDS) {
       if (typeof p[f] !== "number") continue;
-      const sum = st.games.reduce((n, g) => n + (mine[g.id]?.[p.id]?.[f] ?? 0), 0);
+      const sum = st.games.reduce((n, g) => n + (g.finished ? mine[g.id]?.[p.id]?.[f] ?? 0 : 0), 0);
       if (sum > p[f]) p[f] = sum;
     }
   }
