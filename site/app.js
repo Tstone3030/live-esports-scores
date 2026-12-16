@@ -875,8 +875,31 @@ function statusOf(series, state, now) {
 
 // GRID rate-limits per key (20-40 requests/min by default), so cap new fetches per refresh
 // and run them a few at a time. Anything skipped is picked up on the next poll.
-const MAX_FETCHES_PER_REFRESH = 8;
+const MAX_FETCHES_PER_REFRESH = 12;
 const CONCURRENCY = 3;
+const lastFetched = new Map(); // series id -> when its state was last requested
+
+// Order the fetches so the budget is shared. Matches we have never heard back about (a card stuck on
+// "Checking for result") alternate with matches already being tracked, which go least-recently-fetched
+// first so they take turns. Otherwise a lot of live matches use the whole budget and the unchecked
+// ones never get a turn.
+function fetchOrder(series, now) {
+  const start = (s) => new Date(s.startTimeScheduled).getTime();
+  const free = [], unknown = [], tracked = [];
+  for (const s of series) {
+    if (finishedStates.has(s.id) || start(s) > now + 15 * 60e3 || (noFeed.get(s.id) && now - noFeed.get(s.id) < NO_FEED_RECHECK_MS)) free.push(s);
+    else if (lastStates.has(s.id)) tracked.push(s);
+    else unknown.push(s);
+  }
+  unknown.sort((a, b) => start(b) - start(a));
+  tracked.sort((a, b) => (lastFetched.get(a.id) ?? 0) - (lastFetched.get(b.id) ?? 0));
+  const mixed = [];
+  for (let i = 0; i < Math.max(unknown.length, tracked.length); i++) {
+    if (i < unknown.length) mixed.push(unknown[i]);
+    if (i < tracked.length) mixed.push(tracked[i]);
+  }
+  return [...free, ...mixed];
+}
 
 async function mapLimit(items, limit, fn) {
   let i = 0;
@@ -894,6 +917,7 @@ async function stateFor(series, now, budget) {
   if (missed && now - missed < NO_FEED_RECHECK_MS) return null;
   if (budget.left <= 0) return lastStates.get(series.id) ?? null;
   budget.left--;
+  lastFetched.set(series.id, now);
   try {
     const d = await gql(apiPath(active, "/series-state"), Q.seriesState, { id: series.id });
     const st = keepStats(d.seriesState);
@@ -946,9 +970,7 @@ async function refresh() {
     const series = all.filter((s) => s.type !== "LOOPFEED");
     const budget = { left: MAX_FETCHES_PER_REFRESH };
     const stateById = new Map();
-    const wasLive = (s) => (lastStates.get(s.id)?.started && !lastStates.get(s.id)?.finished ? 1 : 0);
-    const mostRecentFirst = [...series].sort((a, b) => wasLive(b) - wasLive(a) || new Date(b.startTimeScheduled) - new Date(a.startTimeScheduled));
-    await mapLimit(mostRecentFirst, CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
+    await mapLimit(fetchOrder(series, now), CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
     const states = series.map((s) => stateById.get(s.id) ?? null);
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
     if (active === "dota2") window.ODFallback.consider(lastRows);
