@@ -16,7 +16,7 @@ window.QUERIES = {
         }
         orderBy: StartTimeScheduled
         orderDirection: ASC
-        first: 40
+        first: 50
       ) {
         edges { node {
           id

@@ -911,6 +911,24 @@ async function stateFor(series, now, budget) {
   }
 }
 
+// GRID returns at most 50 series per request, oldest first, so a busy day would lose its
+// latest matches. When a window comes back full, split it in half and merge the pieces.
+const SERIES_PAGE = 50;
+async function fetchSeriesWindow(path, titleId, fromMs, toMs, depth = 0) {
+  const data = await gql(path, Q.seriesList, {
+    titleId,
+    from: new Date(fromMs).toISOString(),
+    to: new Date(toMs).toISOString(),
+  });
+  const nodes = data.allSeries.edges.map((e) => e.node);
+  if (nodes.length < SERIES_PAGE || depth >= 4 || toMs - fromMs < 30 * 60e3) return nodes;
+  const mid = Math.floor((fromMs + toMs) / 2);
+  const first = await fetchSeriesWindow(path, titleId, fromMs, mid, depth + 1);
+  const second = await fetchSeriesWindow(path, titleId, mid, toMs, depth + 1);
+  const seen = new Set();
+  return [...first, ...second].filter((s) => (seen.has(s.id) ? false : (seen.add(s.id), true)));
+}
+
 async function refresh() {
   if (selected) return refreshDetail();
   const list = $("#list");
@@ -923,13 +941,9 @@ async function refresh() {
     const now = Date.now();
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
-    const data = await gql(apiPath(active, "/central-data"), Q.seriesList, {
-      titleId: ids[active],
-      from: midnight.toISOString(),
-      to: new Date(now + 24 * 3600e3).toISOString(),
-    });
+    const all = await fetchSeriesWindow(apiPath(active, "/central-data"), ids[active], midnight.getTime(), Math.ceil((now + 24 * 3600e3) / 600e3) * 600e3); // end rounded to 10 min so viewers share the Worker cache
     // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
-    const series = data.allSeries.edges.map((e) => e.node).filter((s) => s.type !== "LOOPFEED");
+    const series = all.filter((s) => s.type !== "LOOPFEED");
     const budget = { left: MAX_FETCHES_PER_REFRESH };
     const stateById = new Map();
     const wasLive = (s) => (lastStates.get(s.id)?.started && !lastStates.get(s.id)?.finished ? 1 : 0);
