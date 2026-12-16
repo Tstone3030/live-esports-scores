@@ -51,6 +51,12 @@ window.QUERIES = {
       }
     }`,
 
+  // Several series in one request: aliased seriesState fields s0, s1, ... (ids must be numeric).
+  seriesStates: (ids) => `
+    query SeriesStates {
+${ids.map((id, i) => `      s${i}: seriesState(id: "${id}") { id valid started finished updatedAt format teams { id name score won } games { id started finished map { name } teams { id name score won } } }`).join("\n")}
+    }`,
+
   // Series State with per-player stats: series totals (teams[].players) and per-game
   // stats (games[].teams[].players). Title-specific fields use inline fragments;
   // type names and fields are from GRID's Series State schema docs.

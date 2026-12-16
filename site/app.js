@@ -908,31 +908,64 @@ async function mapLimit(items, limit, fn) {
   }));
 }
 
-async function stateFor(series, now, budget) {
-  if (finishedStates.has(series.id)) return finishedStates.get(series.id);
-  // Don't query series that start more than 15 minutes from now; they have no state yet.
-  if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return null;
-  // A series GRID has no state for stays that way; recheck it only every few minutes.
+// Series that need a state request this refresh: not already finished, not starting more than
+// 15 minutes from now (no state yet), and not a series GRID recently said it has no state for.
+function wantsFetch(series, now) {
+  if (finishedStates.has(series.id)) return false;
+  if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return false;
   const missed = noFeed.get(series.id);
-  if (missed && now - missed < NO_FEED_RECHECK_MS) return null;
-  if (budget.left <= 0) return lastStates.get(series.id) ?? null;
-  budget.left--;
-  lastFetched.set(series.id, now);
-  try {
-    const d = await gql(apiPath(active, "/series-state"), Q.seriesState, { id: series.id });
-    const st = keepStats(d.seriesState);
-    if (st?.finished) rememberFinished(series.id, st);
-    // A missing state mid-match (e.g. between maps) must not make a live match vanish.
-    if (!st) {
-      if (!lastStates.has(series.id)) noFeed.set(series.id, now);
-      return lastStates.get(series.id) ?? null;
-    }
-    noFeed.delete(series.id);
-    lastStates.set(series.id, st);
-    return st;
-  } catch {
+  return !(missed && now - missed < NO_FEED_RECHECK_MS);
+}
+
+// Record a freshly fetched state (null when GRID has none) and return what to show for the series.
+function settleState(series, raw, now) {
+  const st = keepStats(raw);
+  if (st?.finished) rememberFinished(series.id, st);
+  // A missing state mid-match (e.g. between maps) must not make a live match vanish.
+  if (!st) {
+    if (!lastStates.has(series.id)) noFeed.set(series.id, now);
     return lastStates.get(series.id) ?? null;
   }
+  noFeed.delete(series.id);
+  lastStates.set(series.id, st);
+  return st;
+}
+
+// One request can ask for several series at once (aliased seriesState fields), which keeps a cold
+// start well inside GRID's rate limit. If GRID ever refuses a batch, fall back to single requests
+// for a while.
+const BATCH_SIZE = 10;
+const BATCH_BUDGET = 30; // series per refresh when batching
+let batchOffUntil = 0;
+
+async function loadStates(series, now) {
+  const out = new Map();
+  const batching = Date.now() >= batchOffUntil;
+  const take = fetchOrder(series, now).filter((s) => wantsFetch(s, now)).slice(0, batching ? BATCH_BUDGET : MAX_FETCHES_PER_REFRESH);
+  for (const s of take) lastFetched.set(s.id, now);
+  const path = apiPath(active, "/series-state");
+  const single = async (s) => {
+    try {
+      const d = await gql(path, Q.seriesState, { id: s.id });
+      out.set(s.id, settleState(s, d.seriesState, now));
+    } catch {
+      out.set(s.id, lastStates.get(s.id) ?? null);
+    }
+  };
+  if (!batching) { await mapLimit(take, CONCURRENCY, single); return out; }
+  const chunks = [];
+  for (let i = 0; i < take.length; i += BATCH_SIZE) chunks.push(take.slice(i, i + BATCH_SIZE));
+  await mapLimit(chunks, CONCURRENCY, async (chunk) => {
+    if (!chunk.every((s) => /^\d+$/.test(s.id))) return mapLimit(chunk, 1, single);
+    try {
+      const d = await gql(path, Q.seriesStates(chunk.map((s) => s.id)), {});
+      chunk.forEach((s, i) => out.set(s.id, settleState(s, d?.["s" + i], now)));
+    } catch {
+      batchOffUntil = Date.now() + 10 * 60e3;
+      await mapLimit(chunk, 1, single);
+    }
+  });
+  return out;
 }
 
 // GRID returns at most 50 series per request, oldest first, so a busy day would lose its
@@ -968,10 +1001,8 @@ async function refresh() {
     const all = await fetchSeriesWindow(apiPath(active, "/central-data"), ids[active], midnight.getTime(), Math.ceil((now + 24 * 3600e3) / 600e3) * 600e3); // end rounded to 10 min so viewers share the Worker cache
     // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
     const series = all.filter((s) => s.type !== "LOOPFEED");
-    const budget = { left: MAX_FETCHES_PER_REFRESH };
-    const stateById = new Map();
-    await mapLimit(fetchOrder(series, now), CONCURRENCY, async (s) => stateById.set(s.id, await stateFor(s, now, budget)));
-    const states = series.map((s) => stateById.get(s.id) ?? null);
+    const fetched = await loadStates(series, now);
+    const states = series.map((s) => finishedStates.get(s.id) ?? (fetched.has(s.id) ? fetched.get(s.id) : wantsFetch(s, now) ? lastStates.get(s.id) ?? null : null));
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
     if (active === "dota2") window.ODFallback.consider(lastRows);
     syncToolbar();
