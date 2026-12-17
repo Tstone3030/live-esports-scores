@@ -1,5 +1,6 @@
 // Cloudflare Worker: thin, read-only proxy in front of GRID's GraphQL APIs, the OpenDota live
-// feed and Cito (CS2 / Valorant). Keeps GRID_API_KEY, RIOT_API_KEY, OPENDOTA_API_KEY and CITO_API_KEY server-side so they never
+// feed and Cito (CS2 / Valorant, plus its signed webhooks). Keeps GRID_API_KEY, RIOT_API_KEY, OPENDOTA_API_KEY, CITO_API_KEY and
+// CITO_WEBHOOK_SECRET server-side so they never
 // ship to the browser. Usage counters, the shared OpenDota/Cito copies and their daily caps live
 // in the Stats Durable Object (src/stats.js); the admin dashboard reads them back.
 
@@ -134,7 +135,7 @@ export default {
     // ---- Cito (CS2 and Valorant): live feeds, recent-match lists, finished-map stats. Same
     // pattern as OpenDota: one shared trimmed copy, its own daily call cap. ----
     const ci = request.method === "GET"
-      ? /^\/cito\/(cs2\/live|valorant\/live|cs2\/past|valorant\/past|cs2\/maps\/(cs2-match-\d{1,10})|valorant\/match\/(val-match-\d{1,10}))$/.exec(url.pathname)
+      ? /^\/cito\/(cs2\/live|valorant\/live|cs2\/past|valorant\/past|cs2\/maps\/(cs2-match-\d{1,10})|valorant\/match\/(val-match-\d{1,10})|cs2\/snapshot\/(cs2-match-\d{1,10}))$/.exec(url.pathname)
       : null;
     if (ci) {
       const origin = request.headers.get("Origin");
@@ -155,11 +156,40 @@ export default {
         : what === "cs2/past" ? await stub.citoData("cs2past")
         : what === "valorant/past" ? await stub.citoData("valpast")
         : ci[2] ? await stub.citoData("cs2maps", ci[2])
+        : ci[4] ? await stub.citoSnapshot(ci[4])
         : await stub.citoData("valmatch", ci[3]);
       return new Response(r.body, {
         status: r.status,
         headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.note ? { "X-Data-Note": r.note } : {}) },
       });
+    }
+
+    // ---- Cito webhook: signed POSTs from Cito, no browser involved. The signature is a hex
+    // HMAC-SHA256 of the raw body keyed with the webhook's secret; the timestamp header must equal
+    // the body's and be within 5 minutes. Answers quickly and does the work afterwards. ----
+    if (request.method === "POST" && url.pathname === "/cito/webhook") {
+      if (!env.CITO_WEBHOOK_SECRET || !env.CITO_API_KEY || !env.STATS) {
+        return new Response("Cito webhooks are not configured on the Worker", { status: 503 });
+      }
+      const raw = await request.arrayBuffer();
+      if (raw.byteLength > 200_000) return new Response("Body too large", { status: 413 });
+      const sig = request.headers.get("X-Cito-Signature") ?? "";
+      let ok = false;
+      if (/^[0-9a-f]{64}$/.test(sig)) {
+        const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CITO_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+        const bytes = Uint8Array.from(sig.match(/../g).map((h) => parseInt(h, 16)));
+        ok = await crypto.subtle.verify("HMAC", key, bytes, raw); // constant-time
+      }
+      let ev = null;
+      if (ok) { try { ev = JSON.parse(new TextDecoder().decode(raw)); } catch { ok = false; } }
+      const stamp = request.headers.get("X-Cito-Timestamp") ?? "";
+      const sent = Date.parse(stamp);
+      if (!ok || !ev || stamp !== ev.timestamp || !Number.isFinite(sent) || Math.abs(Date.now() - sent) > 300_000) {
+        track(env, ctx, request, { blocked_requests: 1 }, false);
+        return new Response("Invalid signature", { status: 401 });
+      }
+      if (request.headers.get("X-Cito-Test") !== "true") ctx.waitUntil(statsStub(env).citoHook(ev).catch(() => {}));
+      return new Response("ok");
     }
 
     if (request.method !== "POST") return new Response("POST only", { status: 405, headers });

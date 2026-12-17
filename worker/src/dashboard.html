@@ -140,7 +140,7 @@
       .catch(function () { showLogin("Couldn't reach the Worker."); });
   }
 
-  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "upstream_errors", "blocked_requests", "cap_blocked"];
+  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "upstream_errors", "blocked_requests", "cap_blocked"];
   function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
   function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
   function fmt(n) { return Number(n || 0).toLocaleString(); }
@@ -219,6 +219,7 @@
       card("Riot calls", fmt(tot.riot_calls)) +
       card("OpenDota calls", fmt(tot.opendota_calls), "about $" + (tot.opendota_calls * 0.0001).toFixed(2) + " at $0.01 per 100") +
       card("Cito calls", fmt(tot.cito_calls), "Pro plan: 250,000 a month, flat price") +
+      card("Cito webhooks", fmt(tot.cito_webhooks), "signed deliveries received") +
       card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
       card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "");
     var od = data.openDota, ct = data.cito || { usedToday: 0, dailyCap: 8000, keySet: false };

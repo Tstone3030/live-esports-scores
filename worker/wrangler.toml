@@ -15,6 +15,7 @@ OPENDOTA_CACHE_SECONDS = "15"
 
 # Cito (CS2 and Valorant). The key is a secret:  npx wrangler secret put CITO_API_KEY
 # Pro plan: 250,000 calls a month (about 8,300 a day).
+# Webhook signing secret (shown once when the webhook is created):  npx wrangler secret put CITO_WEBHOOK_SECRET
 CITO_DAILY_CAP = "8000"
 CITO_CACHE_SECONDS = "15"
 

@@ -797,7 +797,8 @@ function renderDetail(st) {
     cap.append(el("div", "status stats-note", noLines
       ? (st.finished || cg?.finished ? "Cito doesn't have player stats for this match yet. They appear once it has processed the match." : "Scores are from Cito. Player stats appear once the match is over.")
       : `Scores and stats are from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
-  } else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
+  } else if (cg?.citoFill === "snapshot") cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from the live stats Cito reported when the map ended. Cito's final stats will replace them once processed. FB is Cito's entry kills, DMG is estimated from ADR, and ${sn} kills aren't available.`));
+  else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
   else if (cg?.cito?.scores && !cg.finished) cap.append(el("div", "status stats-note", "Round, round timer and map score are from Cito, which runs ahead of GRID. Player stats are GRID's and may lag."));
   else if (st.cito?.fallback && (view === "total" || view === "combo")) cap.append(el("div", "status stats-note", `Map ${st.cito.maps.join(", ")} player stats come from Cito, so ${sn} kills only count the other maps.`));
   cap.append(boxscore(game, view, teams, selected.series));
