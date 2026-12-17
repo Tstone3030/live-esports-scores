@@ -829,6 +829,7 @@ async function refreshDetail() {
     const shown = shownState(selected.series, st, selected.game);
     if (!shown) throw new Error("No stats available for this match yet");
     lastDetail.set(selected.series.id, { st, at: new Date() });
+    if (!selected.series.cito) persistLive();
     checkSounds(selected.series.id, shown, selected.game);
     list.replaceChildren(renderDetail(shown));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
@@ -933,8 +934,59 @@ function keepStats(st) {
   return st;
 }
 const lastStates = new Map(); // last known state per series, used when a fetch fails
+const lastStateAt = new Map(); // series id -> when that state was received
+
+// A page refresh used to forget every live series. If GRID then answered with nothing (it does this for a
+// minute or two between maps) the match dropped to "no data yet". So the last state of each series that is
+// under way is kept in this browser for a few hours and used until GRID answers again. The open match's
+// full stats are kept too, for the "Reconnecting…" view.
+const LIVE_KEY = "liveStates.v1";
+const LIVE_DETAIL_KEY = "liveDetail.v1";
+const LIVE_TTL_MS = 3 * 3600e3;
+const LIVE_MAX = 40;
+const LIVE_DETAIL_MAX = 3;
+const LIVE_DETAIL_BYTES = 150_000;
+let persistedAt = 0;
+function readStore(key) {
+  try { return JSON.parse(localStorage.getItem(key) || "{}"); } catch { return {}; }
+}
+for (const [id, v] of Object.entries(readStore(LIVE_KEY))) {
+  if (v?.st && !v.st.finished && Date.now() - v.at < LIVE_TTL_MS) { lastStates.set(id, v.st); lastStateAt.set(id, v.at); }
+}
+for (const [id, v] of Object.entries(readStore(LIVE_DETAIL_KEY))) {
+  if (v?.st && !v.st.finished && Date.now() - v.at < LIVE_TTL_MS) lastDetail.set(id, { st: v.st, at: new Date(v.at) });
+}
+function persistLive(force) {
+  if (!force && Date.now() - persistedAt < 15e3) return;
+  persistedAt = Date.now();
+  const out = {};
+  const live = [...lastStates].filter(([id, st]) => st?.started && !st.finished && Date.now() - (lastStateAt.get(id) ?? 0) < LIVE_TTL_MS)
+    .sort((a, b) => (lastStateAt.get(b[0]) ?? 0) - (lastStateAt.get(a[0]) ?? 0)).slice(0, LIVE_MAX);
+  for (const [id, st] of live) out[id] = { at: lastStateAt.get(id), st };
+  const det = {};
+  const open = [...lastDetail].filter(([id, d]) => d.st?.started && !d.st.finished && Date.now() - d.at < LIVE_TTL_MS)
+    .sort((a, b) => b[1].at - a[1].at).slice(0, LIVE_DETAIL_MAX);
+  for (const [id, d] of open) {
+    const v = { at: +d.at, st: d.st };
+    if (JSON.stringify(v).length <= LIVE_DETAIL_BYTES) det[id] = v;
+  }
+  try {
+    localStorage.setItem(LIVE_KEY, JSON.stringify(out));
+    localStorage.setItem(LIVE_DETAIL_KEY, JSON.stringify(det));
+  } catch { /* full or blocked: the stats just aren't kept across a refresh */ }
+}
 const noFeed = new Map(); // series id -> when GRID last answered with no state at all (no data feed)
 const NO_FEED_RECHECK_MS = 5 * 60e3;
+// GRID sometimes answers with no state for a minute or two (typically between maps), so a series that is
+// due around now is asked again quickly, then less often if GRID keeps saying nothing. Series that
+// were due long ago, which GRID probably never covers, only get the slow 5 minute check.
+const RECENT_DUE_MS = 3 * 3600e3;
+const QUICK_RECHECK_MS = [45e3, 105e3]; // after the 1st and 2nd empty answer in a row (just under a poll or two)
+const noFeedMisses = new Map(); // series id -> empty answers in a row
+function recheckMs(series, now) {
+  if (now - new Date(series.startTimeScheduled).getTime() > RECENT_DUE_MS) return NO_FEED_RECHECK_MS;
+  return QUICK_RECHECK_MS[(noFeedMisses.get(series.id) ?? 1) - 1] ?? NO_FEED_RECHECK_MS;
+}
 
 function statusOf(series, state, now) {
   if (state?.finished) return "final";
@@ -962,7 +1014,7 @@ function fetchOrder(series, now) {
   const start = (s) => new Date(s.startTimeScheduled).getTime();
   const free = [], unknown = [], tracked = [];
   for (const s of series) {
-    if (finishedStates.has(s.id) || start(s) > now + 15 * 60e3 || (noFeed.get(s.id) && now - noFeed.get(s.id) < NO_FEED_RECHECK_MS)) free.push(s);
+    if (finishedStates.has(s.id) || start(s) > now + 15 * 60e3 || (noFeed.get(s.id) && now - noFeed.get(s.id) < recheckMs(s, now))) free.push(s);
     else if (lastStates.has(s.id)) tracked.push(s);
     else unknown.push(s);
   }
@@ -989,7 +1041,7 @@ function wantsFetch(series, now) {
   if (finishedStates.has(series.id)) return false;
   if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return false;
   const missed = noFeed.get(series.id);
-  return !(missed && now - missed < NO_FEED_RECHECK_MS);
+  return !(missed && now - missed < recheckMs(series, now));
 }
 
 // Record a freshly fetched state (null when GRID has none) and return what to show for the series.
@@ -998,11 +1050,16 @@ function settleState(series, raw, now) {
   if (st?.finished) rememberFinished(series.id, st);
   // A missing state mid-match (e.g. between maps) must not make a live match vanish.
   if (!st) {
-    if (!lastStates.has(series.id)) noFeed.set(series.id, now);
+    if (!lastStates.has(series.id)) {
+      noFeed.set(series.id, now);
+      noFeedMisses.set(series.id, (noFeedMisses.get(series.id) ?? 0) + 1);
+    }
     return lastStates.get(series.id) ?? null;
   }
   noFeed.delete(series.id);
+  noFeedMisses.delete(series.id);
   lastStates.set(series.id, st);
+  lastStateAt.set(series.id, Date.now());
   return st;
 }
 
@@ -1077,6 +1134,7 @@ async function refresh() {
     // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
     const series = all.filter((s) => s.type !== "LOOPFEED");
     const fetched = await loadStates(series, now);
+    persistLive();
     const states = series.map((s) => finishedStates.get(s.id) ?? (fetched.has(s.id) ? fetched.get(s.id) : wantsFetch(s, now) ? lastStates.get(s.id) ?? null : null));
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
     if (active === "dota2") window.ODFallback.consider(lastRows);
