@@ -769,12 +769,13 @@ function renderDetail(st) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     const filledView = typeof view === "number" && st.games?.[view]?.citoFill; // Cito has no per-player AWP/Operator kills
-    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: filledView ? null : ex.get(p.id)?.awp ?? 0 })) }));
+    const citoPending = typeof view === "number" && st.games?.[view]?.citoPending; // a map only Cito has so far: no player stats yet
+    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending ? null : ex.get(p.id)?.awp ?? 0 })) }));
     // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
     // and say so instead of presenting a wall of zeros as real stats.
     const all = (teams ?? []).flatMap((t) => t.players ?? []);
     const played = src.some((g) => roundsOf(g).some((r) => r.finished) || (g.teams ?? []).some((t) => t.score > 0));
-    if (played && all.length && all.every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt)) {
+    if (!citoPending && played && all.length && all.every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt)) {
       teams = teams.map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, kills: null, deaths: null, killAssistsGiven: null, damageDealt: null, headshots: null })) }));
       cap.append(el("div", "status stats-note", `GRID isn't sending player kills, deaths, assists or damage for ${typeof view === "number" ? "this map" : "this match"}, so those show as –. Scores and rounds are unaffected.`));
     } else if ((view === "total" || view === "combo") && st.source !== "cito") {
@@ -799,6 +800,7 @@ function renderDetail(st) {
       : `Scores and stats are from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
   } else if (cg?.citoFill === "snapshot") cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from the live stats Cito reported when the map ended. Cito's final stats will replace them once processed. FB is Cito's entry kills, DMG is estimated from ADR, and ${sn} kills aren't available.`));
   else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
+  else if (cg?.citoPending) cap.append(el("div", "status stats-note", "GRID hasn't started sending this map yet, so there are no player stats. The round, timer and map score are from Cito, and player stats will appear once GRID has the map."));
   else if (cg?.cito?.scores && !cg.finished) cap.append(el("div", "status stats-note", "Round, round timer and map score are from Cito, which runs ahead of GRID. Player stats are GRID's and may lag."));
   else if (st.cito?.fallback && (view === "total" || view === "combo")) cap.append(el("div", "status stats-note", `Map ${st.cito.maps.join(", ")} player stats come from Cito, so ${sn} kills only count the other maps.`));
   cap.append(boxscore(game, view, teams, selected.series));

@@ -108,29 +108,50 @@
     return findMatch(cs2Live.filter(function (m) { return m.live; }), seriesNames(series, st), due(series), "t1", "t2", "starts");
   }
 
+  // Cito's round, timer and map score go over the map being played. When GRID hasn't started that map
+  // yet (it is usually a little behind), the map is added from Cito alone: score, round and timer, with the
+  // players listed but no stats until GRID has the map. GRID's numbers take over as soon as it does.
   api.apply = function (series, st, game) {
-    if (game !== "cs2" || !st || !st.started || st.finished) return st;
+    if (game !== "cs2" || !st || st.finished) return st;
     var hit = liveCs2(series, st);
     if (!hit) return st;
     var m = hit.m, idx = m.s1 + m.s2; // maps already decided, so the map being played
-    var g = st.games && st.games[idx];
-    if (!g || !g.started || g.finished) return st;
-    if (m.map && g.map && g.map.name && cleanMap(m.map) !== cleanMap(g.map.name)) return st; // not the same map: leave it
+    var all = st.games || [];
+    var g = all[idx];
+    if (g && g.finished) return st;
+    if (!st.started && idx > 0) return st; // GRID hasn't started the series and Cito is past Map 1: don't guess
+    if (idx > all.length) return st; // GRID is more than one map behind
     if (m.m1 == null || m.m2 == null || m.round == null) return st;
+    var pending = !g || !g.started;
+    if (!pending && m.map && g.map && g.map.name && cleanMap(m.map) !== cleanMap(g.map.name)) return st; // not the same map: leave it
+    var base = g;
+    if (pending) {
+      var roster = (st.teams || []).map(function (t) {
+        return { id: t.id, name: t.name, score: 0, won: false, players: (t.players || []).map(function (p) { return { id: p.id, name: p.name }; }) };
+      });
+      base = Object.assign({}, g || {}, {
+        id: g && g.id || "cito-map-" + (idx + 1), sequenceNumber: idx + 1, started: true, finished: false, segments: [],
+        map: g && g.map || (m.map ? { name: String(m.map).replace(/^de_/, "") } : null),
+        teams: g && g.teams && g.teams.length ? g.teams : roster,
+      });
+    }
     var ageSec = m.at ? Math.max(0, (Date.now() - Date.parse(m.at)) / 1000) : 0;
-    var gridPlayed = (g.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
+    var gridPlayed = (base.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
     if (m.m1 + m.m2 < gridPlayed) return st; // GRID is already ahead of this snapshot
     var scores = [m.m1, m.m2];
-    var teams = (g.teams || []).map(function (t) {
+    var teams = (base.teams || []).map(function (t) {
       var side = sideOf(t.name, m.t1, m.t2);
       var s = side ? scores[side - 1] : null;
       return side && s != null && s >= (Number(t.score) || 0) ? Object.assign({}, t, { score: s }) : t;
     });
     var left = m.left != null && m.left > 0 ? Math.max(0, m.left - ageSec) : null;
-    var game2 = Object.assign({}, g, { teams: teams, cito: { round: m.round, left: left, scores: teams.map(function (t) { return t.score; }) } });
-    var games = st.games.slice();
+    var game2 = Object.assign({}, base, { teams: teams, cito: { round: m.round, left: left, scores: teams.map(function (t) { return t.score; }) } });
+    if (pending) game2.citoPending = true;
+    var games = all.slice();
+    // Cito says the earlier maps are decided: don't leave one showing as live next to this one.
+    if (pending) for (var j = 0; j < idx; j++) if (games[j] && games[j].started && !games[j].finished) games[j] = Object.assign({}, games[j], { finished: true });
     games[idx] = game2;
-    return Object.assign({}, st, { games: games });
+    return Object.assign({}, st, { games: games, started: true });
   };
 
   // ---- 2. finished maps GRID sent zeros for ----
