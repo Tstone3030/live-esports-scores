@@ -185,10 +185,11 @@ export default {
       const stamp = request.headers.get("X-Cito-Timestamp") ?? "";
       const sent = Date.parse(stamp);
       if (!ok || !ev || stamp !== ev.timestamp || !Number.isFinite(sent) || Math.abs(Date.now() - sent) > 300_000) {
-        track(env, ctx, request, { blocked_requests: 1 }, false);
+        track(env, ctx, request, { hook_rejected: 1 }, false);
         return new Response("Invalid signature", { status: 401 });
       }
-      if (request.headers.get("X-Cito-Test") !== "true") ctx.waitUntil(statsStub(env).citoHook(ev).catch(() => {}));
+      if (request.headers.get("X-Cito-Test") === "true") track(env, ctx, request, { hook_tests: 1 }, false);
+      else ctx.waitUntil(statsStub(env).citoHook(ev).catch(() => {}));
       return new Response("ok");
     }
 

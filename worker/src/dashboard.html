@@ -56,6 +56,9 @@
   .login input { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; margin:10px 0; }
   .login button { width:100%; padding:10px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
   .err { color:var(--bad); min-height:1.2em; }
+  table.left th, table.left td { text-align:left; }
+  td.ok { color:var(--od); } td.warnc { color:var(--warn); } td.badc { color:var(--bad); }
+  h3 { font-size:13px; margin:14px 0 6px; }
   .note { color:var(--muted); font-size:12px; margin-top:8px; }
   [hidden] { display:none !important; }
 </style>
@@ -90,6 +93,12 @@
     <div class="panel">
       <h2>Today's limits (UTC day)</h2>
       <div id="gauges"></div>
+    </div>
+
+    <div class="panel" id="hooks-panel">
+      <h2>Cito webhooks and snapshots</h2>
+      <div class="cards" id="hook-cards"></div>
+      <div id="hook-body"></div>
     </div>
 
     <div class="panel">
@@ -140,7 +149,7 @@
       .catch(function () { showLogin("Couldn't reach the Worker."); });
   }
 
-  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "upstream_errors", "blocked_requests", "cap_blocked"];
+  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
   function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
   function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
   function fmt(n) { return Number(n || 0).toLocaleString(); }
@@ -168,6 +177,47 @@
     return out;
   }
 
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function ago(t) {
+    var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (s < 90) return s + "s ago";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    if (s < 129600) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " days ago";
+  }
+  var TYPE_LABEL = { "cs2.round.ended": "Round ended", "cs2.map.completed": "Map completed", "cs2.match.completed": "Match completed" };
+
+  function hooks(tot) {
+    var ct = data.cito || {}, log = ct.hooks || [], snaps = ct.snapshots || [], last = log[0];
+    $("hook-cards").innerHTML =
+      card("Last delivery", last ? ago(last.t) : "none yet", last ? esc(TYPE_LABEL[last.type] || last.type) + " · " + esc(last.match) : "waiting for a live CS2 match") +
+      card("Round events", fmt(tot.hook_round), fmt(tot.snap_round) + " scoreboard reads saved (every 4th round)") +
+      card("Maps ended", fmt(tot.hook_map), fmt(tot.snap_final_exact) + " saved complete" + (tot.snap_final_short ? " · " + fmt(tot.snap_final_short) + " short" : "") + (tot.snap_missed ? " · " + fmt(tot.snap_missed) + " nothing saved" : "")) +
+      card("Matches ended", fmt(tot.hook_match), tot.hook_other ? fmt(tot.hook_other) + " other events ignored" : "") +
+      card("Rejected", fmt(tot.hook_rejected), "bad signature, stale, or Worker not set up") +
+      card("Test / repeated", fmt(tot.hook_tests) + " / " + fmt(tot.hook_dupes), "test deliveries and Cito retries");
+    var html = "";
+    html += "<h3>Cito calls by purpose</h3><div class=\"scroll\"><table><thead><tr><th>Live feeds</th><th>End-of-map snapshots</th><th>Recent-match lists</th><th>Match details</th><th>Total</th></tr></thead><tbody><tr><td>" +
+      fmt(tot.cito_calls_live) + "</td><td>" + fmt(tot.cito_calls_snap) + "</td><td>" + fmt(tot.cito_calls_past) + "</td><td>" + fmt(tot.cito_calls_detail) + "</td><td>" + fmt(tot.cito_calls) + "</td></tr></tbody></table></div>";
+    html += "<h3>Recent deliveries</h3>";
+    if (!log.length) html += '<p class="note">No deliveries yet.</p>';
+    else html += '<div class="scroll"><table class="left"><thead><tr><th>When</th><th>Event</th><th>Match</th><th>Round</th><th>Result</th></tr></thead><tbody>' + log.slice(0, 30).map(function (e) {
+      var cls = /short|nothing saved|no live/.test(e.outcome) ? "warnc" : /saved|complete|closed|all rounds/.test(e.outcome) ? "ok" : "";
+      return "<tr><td>" + ago(e.t) + "</td><td>" + esc(TYPE_LABEL[e.type] || e.type) + "</td><td>" + esc(e.match) + "</td><td>" + (e.round == null ? "" : e.type === "cs2.map.completed" ? e.round + " rounds" : e.round) + '</td><td class="' + cls + '">' + esc(e.outcome) + "</td></tr>";
+    }).join("") + "</tbody></table></div>";
+    html += "<h3>Saved map snapshots</h3>";
+    if (!snaps.length) html += '<p class="note">Nothing saved yet. A snapshot appears after the 4th round of a live match.</p>';
+    else html += '<div class="scroll"><table class="left"><thead><tr><th>Match</th><th>Map</th><th>Rounds saved</th><th>Status</th><th>Saved</th></tr></thead><tbody>' + snaps.map(function (m) {
+      return m.maps.map(function (mp) {
+        var st = mp.final ? (mp.exact ? "complete, served to the site" : "short, not used") : "in progress";
+        var cls = mp.final ? (mp.exact ? "ok" : "warnc") : "";
+        return "<tr><td>" + esc(m.match) + "</td><td>Map " + esc(mp.n) + (mp.name ? " · " + esc(mp.name) : "") + "</td><td>" + esc(mp.rounds) + (mp.expected ? " / " + esc(mp.expected) : "") + '</td><td class="' + cls + '">' + st + "</td><td>" + ago(mp.at) + "</td></tr>";
+      }).join("");
+    }).join("") + "</tbody></table></div>";
+    html += '<p class="note">The counts follow the range chosen above. Recent deliveries and snapshots show the latest activity whatever the range. A scoreboard read costs one Cito call, and whether deliveries use credits themselves isn\'t documented, so compare this panel with Cito\'s own usage page.</p>';
+    $("hook-body").innerHTML = html;
+  }
+
   function card(k, v, n) { return '<div class="card"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (n ? '<div class="n">' + n + '</div>' : "") + "</div>"; }
 
   function gauge(label, used, cap, hint) {
@@ -175,6 +225,12 @@
     var cls = pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
     return '<div class="gauge"><div class="top"><span>' + label + "</span><span>" + fmt(used) + " / " + fmt(cap) + " (" + pct + '%)</span></div><div class="track"><div class="fill ' + cls + '" style="width:' + pct + '%"></div></div>' +
       (hint ? '<div class="note">' + hint + "</div>" : "") + "</div>";
+  }
+
+  function cito30() {
+    var n = 0, cutoff = new Date(data.now - 30 * 86400000).toISOString().slice(0, 13);
+    Object.keys(data.hours).forEach(function (h) { if (h >= cutoff) n += (data.hours[h].cito_calls || 0); });
+    return n;
   }
 
   function chart(bs) {
@@ -218,7 +274,7 @@
       card("GRID calls", fmt(tot.grid_calls)) +
       card("Riot calls", fmt(tot.riot_calls)) +
       card("OpenDota calls", fmt(tot.opendota_calls), "about $" + (tot.opendota_calls * 0.0001).toFixed(2) + " at $0.01 per 100") +
-      card("Cito calls", fmt(tot.cito_calls), "Pro plan: 250,000 a month, flat price") +
+      card("Cito calls", fmt(tot.cito_calls), fmt(tot.cito_calls_live) + " live · " + fmt(tot.cito_calls_snap) + " snapshots · " + fmt(tot.cito_calls_past + tot.cito_calls_detail) + " other") +
       card("Cito webhooks", fmt(tot.cito_webhooks), "signed deliveries received") +
       card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
       card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "");
@@ -226,7 +282,9 @@
     $("gauges").innerHTML =
       gauge("OpenDota calls today", od.usedToday, od.dailyCap, od.keySet ? "Calls stop at the cap; the site falls back to GRID." : "No OpenDota key is set on the Worker yet.") +
       gauge("Cito calls today", ct.usedToday, ct.dailyCap, ct.keySet ? "Calls stop at the cap; the site falls back to GRID." : "No Cito key is set on the Worker yet.") +
+      gauge("Cito calls, last 30 days", cito30(), 250000, "Pro plan allowance. The Cito dashboard has the exact figure for your billing period.") +
       gauge("Worker requests today (free plan limit)", today.requests, 100000, "Cloudflare's free plan allows 100,000 requests a day across the Worker.");
+    hooks(tot);
     $("chart-title").textContent = "Calls to data providers, per " + (range === "day" ? "hour" : "day");
     $("chart").innerHTML = chart(bs);
     var showVis = range !== "day";

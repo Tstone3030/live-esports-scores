@@ -107,7 +107,8 @@ const valMatchIsFinal = (m) =>
 
 // ---- Cito webhooks: end-of-map CS2 stats snapshots ----
 const HOOK_SEEN_MAX = 400; // event ids remembered, to skip repeats (Cito retries reuse the id)
-const SNAP_EVERY_ROUNDS = 4; // insurance reads during a map; the one that counts is taken when the map ends
+const SNAP_EVERY_ROUNDS = 4;
+const HOOK_LOG_MAX = 60; // recent webhook deliveries kept for the dashboard // insurance reads during a map; the one that counts is taken when the map ends
 const SNAP_FINAL_DELAY_MS = 4000; // let Cito's scoreboard include the last round before the final read
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -407,6 +408,8 @@ export class Stats extends DurableObject {
     }
     this.upsert(hourKey(), "cito_calls", 1); // straight to SQLite so the cap holds across evictions
     this.ciUsed.n += 1;
+    // What the call was for, so the dashboard can show where the credits go.
+    this.add(/\/scoreboard$/.test(path) ? "cito_calls_snap" : /\/live(\?|$)/.test(path) ? "cito_calls_live" : /\/past\?/.test(path) ? "cito_calls_past" : "cito_calls_detail");
     try {
       const base = this.env.CITO_BASE || "https://api.citoapi.com/api/v1";
       const res = await fetch(base + path, { headers: { "x-api-key": this.env.CITO_API_KEY } });
@@ -492,6 +495,22 @@ export class Stats extends DurableObject {
 
   // ---- Cito webhooks ----
 
+  // The last HOOK_LOG_MAX verified deliveries, newest first, for the dashboard. Kept in SQLite so it
+  // survives the object being evicted.
+  hookLogGet() {
+    if (!this.hookLog) {
+      try { this.hookLog = JSON.parse(this.persisted("hooklog", 0) ?? "[]"); } catch { this.hookLog = []; }
+    }
+    return this.hookLog;
+  }
+
+  hookLogAdd(type, match, round, outcome) {
+    const log = this.hookLogGet();
+    log.unshift({ t: Date.now(), type, match, round: round ?? null, outcome });
+    if (log.length > HOOK_LOG_MAX) log.length = HOOK_LOG_MAX;
+    this.keep("hooklog", JSON.stringify(log));
+  }
+
   snapshotFor(matchId) {
     const raw = this.persisted("snap:" + matchId, 0);
     return raw ? JSON.parse(raw) : { maps: {} };
@@ -520,37 +539,67 @@ export class Stats extends DurableObject {
   // A verified webhook delivery. Round events only trigger a read; the webhook itself carries no
   // player stats. Everything here is best effort: a missed read leaves GRID / Cito's own data to fill in.
   async citoHook(ev) {
-    const type = ev.event_type ?? ev.event;
+    const raw = String(ev.event_type ?? ev.event ?? "");
+    const type = /^[a-z0-9_.]{1,40}$/.test(raw) ? raw : "unknown";
     const matchId = ev.match_id ?? ev.data?.matchId;
     if (!/^cs2-match-\d{1,10}$/.test(matchId ?? "")) return;
     if (ev.id) {
-      if (this.hookSeen.includes(ev.id)) return;
+      if (this.hookSeen.includes(ev.id)) { this.add("hook_dupes"); this.maybeFlush(); return; }
       this.hookSeen.push(ev.id);
       if (this.hookSeen.length > HOOK_SEEN_MAX) this.hookSeen.shift();
     }
     this.add("cito_webhooks");
+    this.add(type === "cs2.round.ended" ? "hook_round" : type === "cs2.map.completed" ? "hook_map" : type === "cs2.match.completed" ? "hook_match" : "hook_other");
     this.maybeFlush();
+    let round = null;
+    let outcome = "ignored";
     if (type === "cs2.round.ended") {
-      const round = num(ev.data?.data?.round_number ?? ev.data?.round_number);
-      if (round == null || round % SNAP_EVERY_ROUNDS === 0) await this.takeSnapshot(matchId, null, null, false);
+      round = num(ev.data?.data?.round_number ?? ev.data?.round_number);
+      if (round == null || round % SNAP_EVERY_ROUNDS === 0) {
+        const got = await this.takeSnapshot(matchId, null, null, false);
+        this.add(got ? "snap_round" : "snap_missed");
+        outcome = got ? "scoreboard read and saved" : "no live scoreboard";
+      } else {
+        outcome = "no read (every 4th round)";
+      }
     } else if (type === "cs2.map.completed") {
       const d = ev.data ?? {};
       const mapNumber = num(d.mapNumber);
-      const expected = (num(d.team1Score) ?? 0) + (num(d.team2Score) ?? 0);
+      round = (num(d.team1Score) ?? 0) + (num(d.team2Score) ?? 0) || null; // rounds played on the map
+      const expected = round ?? 0;
       await sleep(SNAP_FINAL_DELAY_MS);
       const got = await this.takeSnapshot(matchId, mapNumber, expected || null, true);
-      if (!got && mapNumber) {
+      if (got) {
+        const exact = got.final && got.exact;
+        this.add(exact ? "snap_final_exact" : "snap_final_short");
+        outcome = exact ? `final stats saved (${got.rounds}/${expected} rounds)` : `final read short (${got.rounds}/${expected} rounds)`;
+      } else {
         // No live scoreboard any more: close the map with whatever the insurance reads saved.
-        const snap = this.snapshotFor(matchId);
-        const m = snap.maps[mapNumber];
-        if (m && !m.final) { m.final = true; m.expected = expected || null; m.exact = expected > 0 && m.rounds >= expected; this.keep("snap:" + matchId, JSON.stringify(snap)); }
+        let closed = false;
+        if (mapNumber) {
+          const snap = this.snapshotFor(matchId);
+          const m = snap.maps[mapNumber];
+          if (m && !m.final) {
+            m.final = true; m.expected = expected || null; m.exact = expected > 0 && m.rounds >= expected;
+            this.keep("snap:" + matchId, JSON.stringify(snap));
+            closed = m.exact;
+            outcome = m.exact ? "closed from round reads (all rounds)" : `closed from round reads, short (${m.rounds}/${expected})`;
+          } else if (m?.final) {
+            closed = m.exact;
+            outcome = m.exact ? "already complete" : "already closed, short";
+          }
+        }
+        if (!outcome || outcome === "ignored") outcome = "no live scoreboard, nothing saved";
+        this.add(closed ? "snap_final_exact" : "snap_missed");
       }
     } else if (type === "cs2.match.completed") {
       const snap = this.snapshotFor(matchId);
-      let changed = false;
-      for (const m of Object.values(snap.maps)) if (!m.final) { m.final = true; changed = true; }
+      let changed = 0;
+      for (const m of Object.values(snap.maps)) if (!m.final) { m.final = true; changed++; }
       if (changed) this.keep("snap:" + matchId, JSON.stringify(snap));
+      outcome = changed ? `closed ${changed} open map${changed > 1 ? "s" : ""}` : "nothing open";
     }
+    this.hookLogAdd(type, matchId, round, outcome);
   }
 
   // The snapshots of one match, for the site: only maps that are closed and cover every round.
@@ -564,6 +613,21 @@ export class Stats extends DurableObject {
   }
 
   // ---- dashboard data ----
+
+  // The most recently saved CS2 end-of-map snapshots, per match, for the dashboard.
+  recentSnapshots() {
+    const out = [];
+    for (const r of this.sql.exec("SELECT key, body FROM od_cache WHERE key LIKE 'snap:%' ORDER BY at DESC LIMIT 8")) {
+      try {
+        const snap = JSON.parse(r.body);
+        out.push({
+          match: r.key.slice(5),
+          maps: Object.values(snap.maps).map((m) => ({ n: m.n, name: m.name, rounds: m.rounds, expected: m.expected, final: !!m.final, exact: !!m.exact, at: m.at })).sort((a, b) => a.n - b.n),
+        });
+      } catch { /* skip a damaged row */ }
+    }
+    return out;
+  }
 
   snapshot() {
     this.flush();
@@ -589,6 +653,8 @@ export class Stats extends DurableObject {
         dailyCap: Number(this.env.CITO_DAILY_CAP) || CITO_DEFAULT_CAP,
         cacheSeconds: Number(this.env.CITO_CACHE_SECONDS) || CITO_DEFAULT_CACHE_SECONDS,
         keySet: !!this.env.CITO_API_KEY,
+        hooks: this.hookLogGet().slice(0, 40),
+        snapshots: this.recentSnapshots(),
       },
     };
   }
