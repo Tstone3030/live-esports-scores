@@ -1,0 +1,405 @@
+// Cito for CS2 and Valorant, through our Worker. GRID stays the base and always wins what it has.
+//  1. CS2: the live round number, round timer and map score for a map GRID shows in progress
+//     (Cito is closer to real time). Marked with a "Cito" label.
+//  2. CS2 and Valorant: a finished map GRID sent only zeros for gets its player stats from Cito.
+//     GRID's own numbers replace them the moment they appear.
+//  3. Valorant: matches GRID doesn't list at all are added to the Valorant list from Cito, with
+//     live scores and, once finished, player stats. They are labelled "Cito" everywhere.
+// Nothing here changes the GRID data it is given (copies only), and any problem (Worker not
+// updated, Cito down, names that don't clearly match) leaves GRID's data as it is.
+(function () {
+  var H = window.ODOverlay.helpers;
+  var WORKER = window.CONFIG.WORKER_URL;
+  var POLL_MS = 15000; // same as the Worker's shared copy
+  var FRESH_MS = 90e3; // a live feed older than this is ignored
+  var PAST_REFRESH_MS = 120e3; // recent-match lists, same as the Worker's copy
+  var RETRY_MS = 120e3; // a map Cito hasn't finished processing is asked for again after this
+  var TIME_WINDOW = 12 * 3600e3; // a Cito match and a GRID series must start within this of each other
+  var WEAK_WINDOW = 3 * 3600e3; // ...within this when the names only loosely match
+  var MAX_KEPT = 60;
+  var K_MAPS = "citoMaps.v1", K_VAL = "citoVal.v1";
+
+  function load(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } }
+  function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* full or blocked */ } }
+  function trimKept(o) { var ids = Object.keys(o); while (ids.length > MAX_KEPT) delete o[ids.shift()]; }
+
+  var mapsKept = load(K_MAPS); // cs2 match id -> trimmed maps (complete only)
+  var valKept = load(K_VAL); // valorant match id -> trimmed match with player lines (complete only)
+  var cs2Live = [], valLive = [], cs2Past = [], valPast = [];
+  var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0;
+  var retryAt = new Map();
+  var polling = false; // the live poll is running
+  var looking = false; // a zero-stats lookup is running (separate, so neither blocks the other)
+  var timer = null;
+
+  var api = {
+    want: function () { return null; }, // set by the page: "cs2", "valorant" or null
+    onChange: function () {}, // set by the page: re-render after new data
+  };
+
+  // ---- matching GRID's series to Cito's matches ----
+
+  // "LVL UP" is "Level UP" with letters dropped; same idea as the OpenDota overlay.
+  function abbrev(a, b) {
+    a = H.norm(a); b = H.norm(b);
+    if (!a || !b || a === b) return false;
+    var s = a.length <= b.length ? a : b, l = s === a ? b : a;
+    if (s.length < 3 || s.charAt(0) !== l.charAt(0)) return false;
+    var i = 0;
+    for (var j = 0; j < l.length && i < s.length; j++) if (l.charAt(j) === s.charAt(i)) i++;
+    return i === s.length;
+  }
+  // 3 same name, 2 one contains the other, 1 abbreviation, 0 unrelated
+  function sim(a, b) { return H.exact(a, b) ? 3 : H.loose(a, b) ? 2 : abbrev(a, b) ? 1 : 0; }
+
+  function seriesNames(series, st) {
+    var fromSeries = (series.teams || []).map(function (t) { return t.baseInfo && t.baseInfo.name; }).filter(Boolean);
+    return fromSeries.length === 2 ? fromSeries : ((st && st.teams) || []).map(function (t) { return t.name; }).filter(Boolean);
+  }
+
+  // How GRID's two names pair with Cito's two: { flip, tier } or null. Both teams must relate.
+  function pairFit(names, c1, c2) {
+    var s = Math.min(sim(names[0], c1), sim(names[1], c2));
+    var x = Math.min(sim(names[0], c2), sim(names[1], c1));
+    if (!s && !x) return null;
+    return s >= x ? { flip: false, tier: s } : { flip: true, tier: x };
+  }
+
+  // The one Cito match that is this series, or null. Same names (tier 3) pick the nearest in time;
+  // looser matches count only when they are the only candidate and start close together.
+  function findMatch(list, names, due, t1, t2, startOf) {
+    if (names.length !== 2) return null;
+    var cands = [];
+    list.forEach(function (m) {
+      var f = pairFit(names, m[t1], m[t2]);
+      if (!f) return;
+      var at = Date.parse(m[startOf]);
+      var dt = due && at ? Math.abs(at - due) : 0;
+      if (dt > TIME_WINDOW) return;
+      if (f.tier <= 1 && dt > WEAK_WINDOW) return;
+      cands.push({ m: m, f: f, dt: dt });
+    });
+    if (!cands.length) return null;
+    var best = Math.max.apply(null, cands.map(function (c) { return c.f.tier; }));
+    var top = cands.filter(function (c) { return c.f.tier === best; }).sort(function (a, b) { return a.dt - b.dt; });
+    if (best >= 3) return top[0];
+    return top.length === 1 ? top[0] : null;
+  }
+
+  // 1 or 2: which of Cito's two teams a GRID team name is (0 when unclear)
+  function sideOf(name, c1, c2) {
+    var a = sim(name, c1), b = sim(name, c2);
+    return a > b ? 1 : b > a ? 2 : 0;
+  }
+
+  var due = function (series) { return Date.parse(series.startTimeScheduled); };
+  var noStats = function (g) {
+    var ps = (g.teams || []).reduce(function (a, t) { return a.concat(t.players || []); }, []);
+    return !ps.length || ps.every(function (p) { return !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt; });
+  };
+  var cleanMap = function (n) { return String(n == null ? "" : n).toLowerCase().replace(/^de_/, "").replace(/[^a-z0-9]/g, ""); };
+
+  // ---- 1. CS2 live overlay: round, timer, map score ----
+
+  function liveCs2(series, st) {
+    if (Date.now() - cs2LiveAt > FRESH_MS) return null;
+    return findMatch(cs2Live.filter(function (m) { return m.live; }), seriesNames(series, st), due(series), "t1", "t2", "starts");
+  }
+
+  api.apply = function (series, st, game) {
+    if (game !== "cs2" || !st || !st.started || st.finished) return st;
+    var hit = liveCs2(series, st);
+    if (!hit) return st;
+    var m = hit.m, idx = m.s1 + m.s2; // maps already decided, so the map being played
+    var g = st.games && st.games[idx];
+    if (!g || !g.started || g.finished) return st;
+    if (m.map && g.map && g.map.name && cleanMap(m.map) !== cleanMap(g.map.name)) return st; // not the same map: leave it
+    if (m.m1 == null || m.m2 == null || m.round == null) return st;
+    var ageSec = m.at ? Math.max(0, (Date.now() - Date.parse(m.at)) / 1000) : 0;
+    var gridPlayed = (g.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
+    if (m.m1 + m.m2 < gridPlayed) return st; // GRID is already ahead of this snapshot
+    var scores = [m.m1, m.m2];
+    var teams = (g.teams || []).map(function (t) {
+      var side = sideOf(t.name, m.t1, m.t2);
+      var s = side ? scores[side - 1] : null;
+      return side && s != null && s >= (Number(t.score) || 0) ? Object.assign({}, t, { score: s }) : t;
+    });
+    var left = m.left != null && m.left > 0 ? Math.max(0, m.left - ageSec) : null;
+    var game2 = Object.assign({}, g, { teams: teams, cito: { round: m.round, left: left, scores: teams.map(function (t) { return t.score; }) } });
+    var games = st.games.slice();
+    games[idx] = game2;
+    return Object.assign({}, st, { games: games });
+  };
+
+  // ---- 2. finished maps GRID sent zeros for ----
+
+  // Players for one GRID game team, from Cito's lines. GRID's ids are kept (matched by name) so
+  // series totals add up across maps; a name with no GRID twin gets its own id.
+  function cs2Players(gt, citoPlayers, rounds) {
+    var byName = new Map();
+    (gt.players || []).forEach(function (p) { byName.set(H.norm(p.name), p); });
+    return citoPlayers.map(function (cp) {
+      var twin = byName.get(H.norm(cp.name));
+      return {
+        id: twin ? twin.id : "cito:" + H.norm(cp.name), name: twin ? twin.name : cp.name,
+        kills: cp.k, deaths: cp.d, killAssistsGiven: cp.a, headshots: cp.hs,
+        damageDealt: cp.adr != null && rounds ? Math.round(cp.adr * rounds) : null, fkFill: cp.fk, fromCito: true,
+      };
+    });
+  }
+
+  function fillCs2(series, st) {
+    var zero = [];
+    (st.games || []).forEach(function (g, i) { if (g.started && g.finished && noStats(g)) zero.push(i); });
+    if (!zero.length) return st;
+    var hit = findMatch(cs2Past, seriesNames(series, st), due(series), "t1", "t2", "start");
+    var maps = hit && mapsKept[hit.m.id];
+    if (!maps) return st;
+    var out = null, filled = [];
+    zero.forEach(function (i) {
+      var cm = maps.filter(function (x) { return x.n === i + 1 && x.status === "completed"; })[0];
+      var g = st.games[i];
+      if (!cm || cm.players.length < 8) return;
+      var gridTotal = (g.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
+      if (gridTotal && gridTotal !== (cm.s1 || 0) + (cm.s2 || 0)) return; // scores disagree: not the same map
+      var teams = (g.teams || []).map(function (gt) {
+        var side = sideOf(gt.name, hit.m.t1, hit.m.t2);
+        if (!side) return null;
+        var id = side === 1 ? hit.m.t1Id : hit.m.t2Id, nm = side === 1 ? hit.m.t1 : hit.m.t2;
+        var mine = cm.players.filter(function (p) { return p.teamId ? p.teamId === id : H.exact(p.team, nm); });
+        return Object.assign({}, gt, { players: cs2Players(gt, mine, cm.rounds) });
+      });
+      if (teams.some(function (t) { return !t || t.players.length < 4; })) return;
+      out = out || Object.assign({}, st, { games: st.games.slice() });
+      out.games[i] = Object.assign({}, g, { teams: teams, citoFill: true });
+      filled.push(i + 1);
+    });
+    if (!out) return st;
+    out.cito = { fallback: true, maps: filled };
+    return out;
+  }
+
+  function valPlayers(gt, list, rounds) {
+    var byName = new Map();
+    (gt.players || []).forEach(function (p) { byName.set(H.norm(p.name), p); });
+    return list.map(function (cp) {
+      var twin = byName.get(H.norm(cp.nick));
+      return {
+        id: twin ? twin.id : "cito:" + H.norm(cp.nick), name: twin ? twin.name : cp.nick, character: { name: cp.agent },
+        kills: cp.k, deaths: cp.d, killAssistsGiven: cp.a, damageDealt: cp.adr != null && rounds ? Math.round(cp.adr * rounds) : null,
+        fkFill: cp.fk, fromCito: true,
+      };
+    });
+  }
+
+  function fillVal(series, st) {
+    var zero = [];
+    (st.games || []).forEach(function (g, i) { if (g.started && g.finished && noStats(g)) zero.push(i); });
+    if (!zero.length) return st;
+    var hit = findMatch(valPast, seriesNames(series, st), due(series), "t1", "t2", "starts");
+    var vm = hit && valKept[hit.m.id];
+    if (!vm) return st;
+    var out = null, filled = [];
+    zero.forEach(function (i) {
+      var cg = vm.games[i], g = st.games[i];
+      if (!cg || !cg.players || cg.players.length < 8) return;
+      var gridTotal = (g.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
+      if (gridTotal && gridTotal !== (cg.s1 || 0) + (cg.s2 || 0)) return;
+      var teams = (g.teams || []).map(function (gt) {
+        var side = sideOf(gt.name, vm.t1, vm.t2);
+        if (!side) return null;
+        var mine = cg.players.filter(function (p) { return p.side === (side === 1 ? "team1" : "team2"); });
+        return Object.assign({}, gt, { players: valPlayers(gt, mine, (cg.s1 || 0) + (cg.s2 || 0)) });
+      });
+      if (teams.some(function (t) { return !t || t.players.length < 4; })) return;
+      out = out || Object.assign({}, st, { games: st.games.slice() });
+      out.games[i] = Object.assign({}, g, { teams: teams, citoFill: true });
+      filled.push(i + 1);
+    });
+    if (!out) return st;
+    out.cito = { fallback: true, maps: filled };
+    return out;
+  }
+
+  api.fill = function (series, st, game) {
+    if (!st || !st.started) return st;
+    return game === "cs2" ? fillCs2(series, st) : game === "valorant" ? fillVal(series, st) : st;
+  };
+
+  // ---- 3. Valorant matches GRID doesn't list ----
+
+  function covered(gridRows, m) {
+    return gridRows.some(function (r) {
+      var names = seriesNames(r.s, r.st);
+      var f = names.length === 2 && pairFit(names, m.t1, m.t2);
+      if (!f) return false;
+      var d = Math.abs(due(r.s) - Date.parse(m.starts));
+      return !(d > TIME_WINDOW) && (f.tier >= 2 || !(d > WEAK_WINDOW));
+    });
+  }
+
+  function seriesFor(m) {
+    return {
+      id: "cito:" + m.id, type: "ESPORTS", startTimeScheduled: m.starts || m.at, title: { nameShortened: "val" },
+      tournament: { name: m.event, parent: { nameShortened: m.event } }, format: { nameShortened: m.bo },
+      teams: [{ baseInfo: { name: m.t1 } }, { baseInfo: { name: m.t2 } }], cito: { id: m.id, game: "valorant" },
+    };
+  }
+
+  function stateFor(m) {
+    var final = /^completed$/i.test(m.status || "");
+    var decided = m.s1 + m.s2;
+    var detail = valKept[m.id];
+    var games = (m.games || []).map(function (g, i) {
+      var fin = final || i < decided;
+      var dg = detail && detail.games && detail.games[i];
+      var line = function (side) {
+        return (dg && dg.players ? dg.players.filter(function (p) { return p.side === side; }) : []).map(function (cp) {
+          return {
+            id: (cp.tag || side) + ":" + H.norm(cp.nick), name: cp.nick, character: { name: cp.agent }, kills: cp.k, deaths: cp.d,
+            killAssistsGiven: cp.a, damageDealt: cp.adr != null ? Math.round(cp.adr * ((g.s1 || 0) + (g.s2 || 0))) : null, fkFill: cp.fk, fromCito: true,
+          };
+        });
+      };
+      return {
+        id: m.id + ":" + (i + 1), sequenceNumber: i + 1, started: true, finished: fin, map: { name: g.map }, segments: [], cito: { source: true },
+        teams: [
+          { id: m.t1, name: m.t1, score: g.s1, won: fin && g.s1 > g.s2, players: line("team1") },
+          { id: m.t2, name: m.t2, score: g.s2, won: fin && g.s2 > g.s1, players: line("team2") },
+        ],
+      };
+    });
+    return {
+      valid: true, started: true, finished: final, updatedAt: m.at, format: m.bo, source: "cito", games: games,
+      teams: [
+        { id: m.t1, name: m.t1, score: m.s1, won: final && m.s1 > m.s2, players: [] },
+        { id: m.t2, name: m.t2, score: m.s2, won: final && m.s2 > m.s1, players: [] },
+      ],
+    };
+  }
+
+  // Cito's Valorant matches (live now, finished today) that none of GRID's rows cover.
+  var lastGrid = []; // GRID's rows from the latest render, so the poll knows which Cito matches are extra
+  api.extraRows = function (gridRows) {
+    lastGrid = gridRows;
+    var midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    var live = Date.now() - valLiveAt <= FRESH_MS ? valLive : [];
+    var seen = {};
+    return live.concat(valPast).filter(function (m) {
+      if (seen[m.id]) return false;
+      seen[m.id] = true;
+      var at = Date.parse(m.starts);
+      return !(at && at < midnight.getTime()) && !covered(gridRows, m);
+    }).map(function (m) {
+      var st = stateFor(m);
+      return { s: seriesFor(m), st: st, k: st.finished ? "final" : "live" };
+    });
+  };
+
+  // State of one Cito-only match for its detail view (null if Cito no longer lists it).
+  api.stateFor = function (series) {
+    var id = series.cito && series.cito.id;
+    var m = valLive.concat(valPast).filter(function (x) { return x.id === id; })[0];
+    return m ? stateFor(m) : null;
+  };
+
+  // ---- fetching ----
+
+  async function get(path) {
+    var res = await fetch(WORKER + path);
+    return { status: res.status, json: res.status === 200 || res.status === 202 ? await res.json() : null };
+  }
+  var ok = function (r) { return r.status === 200 && r.json; };
+  var sig = function (x) { return JSON.stringify(x); };
+
+  async function refreshList(path, kind) {
+    var r = await get(path);
+    if (!ok(r)) return false;
+    var before = sig(kind === "cs2live" ? cs2Live : kind === "vallive" ? valLive : kind === "cs2past" ? cs2Past : valPast);
+    if (kind === "cs2live") { cs2Live = r.json; cs2LiveAt = Date.now(); }
+    else if (kind === "vallive") { valLive = r.json; valLiveAt = Date.now(); }
+    else if (kind === "cs2past") { cs2Past = r.json; cs2PastAt = Date.now(); }
+    else { valPast = r.json; valPastAt = Date.now(); }
+    return sig(r.json) !== before;
+  }
+
+  // The live feed of the game being watched (and Valorant's finished list), on a timer.
+  api.poll = async function () {
+    var w = api.want();
+    if (!w || polling || document.hidden) return;
+    polling = true;
+    var changed = false;
+    try {
+      if (w === "cs2") changed = await refreshList("/cito/cs2/live", "cs2live");
+      else {
+        changed = await refreshList("/cito/valorant/live", "vallive");
+        if (Date.now() - valPastAt > PAST_REFRESH_MS && !(retryAt.get("valpast") > Date.now())) {
+          if (await refreshList("/cito/valorant/past", "valpast")) changed = true;
+          else if (!valPastAt) retryAt.set("valpast", Date.now() + RETRY_MS);
+        }
+        // Finished Valorant matches the Worker kept player lines for: fetch each once.
+        for (var m of valPast.slice(0, 40)) {
+          if (valKept[m.id] || !/^completed$/i.test(m.status || "") || retryAt.get(m.id) > Date.now()) continue;
+          if (covered(lastGrid, m)) continue; // GRID lists it: only the zero-stats fill needs its lines
+          var r = await get("/cito/valorant/match/" + m.id);
+          if (ok(r)) { valKept[m.id] = r.json; trimKept(valKept); save(K_VAL, valKept); changed = true; }
+          else retryAt.set(m.id, Date.now() + RETRY_MS);
+        }
+      }
+    } catch (e) {
+      /* offline or the Worker is down: GRID's data stays as it is, and the next poll retries */
+    } finally {
+      polling = false;
+    }
+    if (changed) api.onChange();
+  };
+
+  // Called with the rows on screen: [{ s, st }]. Looks only when a finished GRID map has no stats.
+  api.consider = async function (rows, game) {
+    if (looking || (game !== "cs2" && game !== "valorant")) return;
+    var need = rows.filter(function (r) { return r.st && r.st.started && (r.st.games || []).some(function (g) { return g.started && g.finished && noStats(g); }); });
+    if (!need.length) return;
+    looking = true;
+    var changed = false;
+    try {
+      if (game === "cs2") {
+        if (Date.now() - cs2PastAt > PAST_REFRESH_MS && !(retryAt.get("cs2past") > Date.now())) {
+          if (await refreshList("/cito/cs2/past", "cs2past")) changed = true;
+          else if (!cs2PastAt) retryAt.set("cs2past", Date.now() + RETRY_MS);
+        }
+        for (var r of need) {
+          var hit = findMatch(cs2Past, seriesNames(r.s, r.st), due(r.s), "t1", "t2", "start");
+          if (!hit || !hit.m.stats || mapsKept[hit.m.id] || retryAt.get(hit.m.id) > Date.now()) continue; // Cito has no stats for it yet
+          var res = await get("/cito/cs2/maps/" + hit.m.id);
+          if (res.status === 200 && res.json) { mapsKept[hit.m.id] = res.json; trimKept(mapsKept); save(K_MAPS, mapsKept); changed = true; }
+          else retryAt.set(hit.m.id, Date.now() + RETRY_MS); // not indexed yet
+        }
+      } else if (Date.now() - valPastAt > PAST_REFRESH_MS && !(retryAt.get("valpast") > Date.now())) {
+        // The Valorant poll loads the list and the player lines; this just makes sure it has run.
+        if (await refreshList("/cito/valorant/past", "valpast")) changed = true;
+        else if (!valPastAt) retryAt.set("valpast", Date.now() + RETRY_MS);
+        for (var m of valPast.slice(0, 40)) {
+          if (valKept[m.id] || !/^completed$/i.test(m.status || "") || retryAt.get(m.id) > Date.now()) continue;
+          if (!need.some(function (x) { return findMatch([m], seriesNames(x.s, x.st), due(x.s), "t1", "t2", "starts"); })) continue;
+          var vr = await get("/cito/valorant/match/" + m.id);
+          if (ok(vr)) { valKept[m.id] = vr.json; trimKept(valKept); save(K_VAL, valKept); changed = true; }
+          else retryAt.set(m.id, Date.now() + RETRY_MS);
+        }
+      }
+    } catch (e) {
+      /* the next refresh tries again */
+    } finally {
+      looking = false;
+    }
+    if (changed) api.onChange();
+  };
+
+  api.start = function () {
+    clearInterval(timer);
+    timer = setInterval(api.poll, POLL_MS);
+    api.poll();
+  };
+
+  window.Cito = api;
+})();

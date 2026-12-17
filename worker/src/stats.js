@@ -42,6 +42,69 @@ function trimMatch(m) {
 }
 const matchIsFinal = (m) => typeof m.radiant_win === "boolean" && Array.isArray(m.players) && m.players.length === 10;
 
+// ---- Cito (CS2 and Valorant) ----
+const CITO_DEFAULT_CAP = 8000; // Cito Pro allows 250,000 calls a month, about 8,300 a day
+const CITO_DEFAULT_CACHE_SECONDS = 15;
+const CITO_LIST_CACHE_MS = 120_000; // recent-match lists are refreshed at most every 2 minutes
+const CITO_LIST_STALE_MS = 30 * 60_000;
+
+const citoRows = (json) => (Array.isArray(json?.data) ? json.data : json?.data?.matches ?? []);
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+// Cito's payloads carry odds, logos and streams (a live CS2 list is ~150 KB). Keep what the site shows.
+function trimCs2Live(rows) {
+  return rows.map((m) => ({
+    id: m.matchId ?? m.id, event: m.eventName, bo: m.bestOf,
+    t1: m.team1Name, t2: m.team2Name, t1Id: m.team1Id, t2Id: m.team2Id,
+    s1: num(m.score?.team1) ?? num(m.team1Score) ?? 0, s2: num(m.score?.team2) ?? num(m.team2Score) ?? 0,
+    map: m.currentMap ?? null, round: num(m.currentRound),
+    left: num(m.roundTimeLeft) ?? num(m.roundTimeSeconds), // seconds left in the round, counts down
+    m1: num(m.currentMapScore?.team1), m2: num(m.currentMapScore?.team2),
+    ct: num(m.currentScoreCt), t: num(m.currentScoreT), ctTeam: m.ctTeam ?? null,
+    at: m.latestSnapshotAt ?? null, starts: m.startsAt ?? null, live: m.liveDataAvailable !== false,
+  }));
+}
+function trimCs2Past(rows) {
+  return rows.map((m) => ({
+    id: m.id, event: m.eventName, bo: m.bestOf, status: m.status, start: m.startsAt, end: m.endsAt,
+    t1: m.team1Name, t2: m.team2Name, t1Id: m.team1Id, t2Id: m.team2Id, s1: num(m.team1Score) ?? 0, s2: num(m.team2Score) ?? 0,
+    stats: m.dataAvailability?.playerStats?.dataAvailable === true,
+    why: m.dataAvailability?.playerStats?.unavailableReason ?? null,
+  }));
+}
+function trimCs2Maps(rows) {
+  return rows.filter((mp) => mp.status !== "map_not_played").map((mp) => ({
+    n: mp.mapNumber, name: mp.mapName, status: mp.status, s1: num(mp.team1Score), s2: num(mp.team2Score), rounds: num(mp.durationRounds),
+    players: (mp.playerStats ?? []).map((p) => ({
+      team: p.teamName, teamId: p.teamId, name: p.playerName, k: p.kills, d: p.deaths, a: p.assists, hs: p.headshots,
+      fk: p.firstKills, fd: p.firstDeaths, adr: p.adr, kast: p.kast, rating: p.rating,
+    })),
+  }));
+}
+function trimValLive(rows) {
+  return rows.map((m) => ({
+    id: m.id, event: m.event_name, stage: m.stage_name, bo: m.best_of, status: m.status,
+    t1: m.teams?.team1_name, t2: m.teams?.team2_name, tag1: m.teams?.team1_tag ?? null, tag2: m.teams?.team2_tag ?? null,
+    s1: num(m.score?.team1) ?? 0, s2: num(m.score?.team2) ?? 0, starts: m.starts_at ?? null, at: m.last_synced_at ?? null,
+    games: (m.games ?? []).map((g) => ({ map: g.map, s1: num(g.team1_score ?? g.team1Score), s2: num(g.team2_score ?? g.team2Score), dur: g.duration ?? null })),
+  }));
+}
+// One finished Valorant match, with player lines (kept in storage; the list leaves them out).
+function trimValMatch(m) {
+  return {
+    ...trimValLive([m])[0],
+    games: (m.games ?? []).map((g) => ({
+      map: g.map, s1: num(g.team1Score ?? g.team1_score), s2: num(g.team2Score ?? g.team2_score), dur: g.duration ?? null,
+      players: (g.players ?? []).map((p) => ({
+        side: p.teamSide ?? p.team_side, tag: p.teamTag ?? p.team_tag ?? null, nick: p.nick ?? p.handle, agent: p.agent,
+        k: p.kills, d: p.deaths, a: p.assists, acs: p.acs, adr: p.adr, kast: p.kast, hs: p.hsPct ?? p.hs_pct, fk: p.fk, fd: p.fd, rating: p.rating,
+      })),
+    })),
+  };
+}
+const valMatchIsFinal = (m) =>
+  /^completed$/i.test(m.status ?? "") && (m.games ?? []).length > 0 && m.games.every((g) => (g.players ?? []).length >= 8);
+
 const hourKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 13); // 2026-12-14T16
 const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10); // 2026-12-14
 
@@ -62,6 +125,9 @@ export class Stats extends DurableObject {
     this.odUsed = { day: "", n: 0 };
     this.pro = null; // { at, body } shared recent-pro-matches copy
     this.inflightData = new Map(); // key -> promise, so simultaneous viewers share one call
+    this.ci = {}; // Cito: key -> { at, body } shared copies of the live feeds and recent-match lists
+    this.ciUsed = { day: "", n: 0 };
+    this.ciBackoffUntil = 0;
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS hourly (hour TEXT NOT NULL, metric TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, metric))"
@@ -298,6 +364,113 @@ export class Stats extends DurableObject {
     });
   }
 
+  // ---- Cito: live CS2 / Valorant feeds, recent-match lists, finished-map stats ----
+
+  citoUsedToday() {
+    const day = dayKey();
+    if (this.ciUsed.day !== day) {
+      const row = this.sql
+        .exec("SELECT COALESCE(SUM(n), 0) AS n FROM hourly WHERE metric = 'cito_calls' AND hour LIKE ?", day + "%")
+        .one();
+      this.ciUsed = { day, n: row.n };
+    }
+    return this.ciUsed.n;
+  }
+
+  // One counted, capped Cito GET. { ok, text } or { ok: false, status, error }.
+  async ciGet(path) {
+    const cap = Number(this.env.CITO_DAILY_CAP) || CITO_DEFAULT_CAP;
+    if (Date.now() < this.ciBackoffUntil) return { ok: false, status: 503, error: "Cito is backing off" };
+    if (this.citoUsedToday() >= cap) {
+      this.add("cap_blocked");
+      this.maybeFlush();
+      return { ok: false, status: 503, error: "Cito daily call cap reached" };
+    }
+    this.upsert(hourKey(), "cito_calls", 1); // straight to SQLite so the cap holds across evictions
+    this.ciUsed.n += 1;
+    try {
+      const base = this.env.CITO_BASE || "https://api.citoapi.com/api/v1";
+      const res = await fetch(base + path, { headers: { "x-api-key": this.env.CITO_API_KEY } });
+      const text = await res.text();
+      if (!res.ok) {
+        if (res.status !== 404) this.add("upstream_errors");
+        if (res.status === 429 || res.status >= 500) this.ciBackoffUntil = Date.now() + BACKOFF_MS;
+        this.maybeFlush();
+        return { ok: false, status: res.status === 404 ? 404 : 502, error: `Cito returned ${res.status}` };
+      }
+      return { ok: true, text };
+    } catch {
+      this.add("upstream_errors");
+      this.ciBackoffUntil = Date.now() + BACKOFF_MS;
+      this.maybeFlush();
+      return { ok: false, status: 502, error: "Cito request failed" };
+    }
+  }
+
+  // A shared, time-limited copy of one list. fetchRows(text) -> body string.
+  async ciList(key, path, ttlMs, staleMs, toBody) {
+    const have = this.ci[key];
+    if (have && Date.now() - have.at < ttlMs) { this.add("cache_hits"); return { status: 200, body: have.body }; }
+    return this.shared("ci:" + key, async () => {
+      const r = await this.ciGet(path);
+      const old = this.ci[key];
+      if (!r.ok) {
+        return old && Date.now() - old.at < staleMs
+          ? { status: 200, body: old.body, note: "stale" }
+          : { status: r.status, body: JSON.stringify({ error: r.error }) };
+      }
+      let body;
+      try { body = toBody(r.text); } catch { return { status: 502, body: JSON.stringify({ error: "Cito sent something unexpected" }) }; }
+      this.ci[key] = { at: Date.now(), body };
+      return { status: 200, body };
+    });
+  }
+
+  // game: "cs2" | "valorant". One shared copy, refreshed at most every CITO_CACHE_SECONDS.
+  citoLive(game) {
+    const ttl = (Number(this.env.CITO_CACHE_SECONDS) || CITO_DEFAULT_CACHE_SECONDS) * 1000;
+    return game === "cs2"
+      ? this.ciList("cs2live", "/cs2/live", ttl, STALE_MAX_MS, (t) => JSON.stringify(trimCs2Live(citoRows(JSON.parse(t)))))
+      : this.ciList("vallive", "/valorant/matches/live?limit=50", ttl, STALE_MAX_MS, (t) => JSON.stringify(trimValLive(citoRows(JSON.parse(t)))));
+  }
+
+  // kind: "cs2past" | "cs2maps" (id) | "valpast" | "valmatch" (id). Returns { status, body, note? }.
+  async citoData(kind, id) {
+    if (kind === "cs2past") {
+      return this.ciList("cs2past", "/cs2/matches/past?days=3&limit=200", CITO_LIST_CACHE_MS, CITO_LIST_STALE_MS,
+        (t) => JSON.stringify(trimCs2Past(citoRows(JSON.parse(t)))));
+    }
+    if (kind === "valpast") {
+      // One call returns finished matches with their player lines. The lines are kept per match;
+      // the list handed to the browser leaves them out.
+      return this.ciList("valpast", "/valorant/matches/past?days=3&limit=100", CITO_LIST_CACHE_MS, CITO_LIST_STALE_MS, (t) => {
+        const rows = citoRows(JSON.parse(t));
+        for (const m of rows) if (valMatchIsFinal(m)) this.keep("valm:" + m.id, JSON.stringify(trimValMatch(m)));
+        return JSON.stringify(trimValLive(rows));
+      });
+    }
+    if (kind === "valmatch") {
+      const have = this.persisted("valm:" + id, 0);
+      if (have) { this.add("cache_hits"); return { status: 200, body: have }; }
+      return { status: 404, body: JSON.stringify({ error: "No finished stats kept for that match yet" }) };
+    }
+    // cs2maps: one finished match's maps. Kept only once every map has its player lines.
+    const key = "csm:" + id;
+    const have = this.persisted(key, 0);
+    if (have) { this.add("cache_hits"); return { status: 200, body: have }; }
+    return this.shared("ci:" + key, async () => {
+      const r = await this.ciGet(`/cs2/matches/${id}/maps`);
+      if (!r.ok) return { status: r.status, body: JSON.stringify({ error: r.error }) };
+      const maps = trimCs2Maps(citoRows(JSON.parse(r.text)));
+      const body = JSON.stringify(maps);
+      // Complete = at least one played map, and every finished map has its player lines.
+      const played = maps.filter((m) => m.status === "completed");
+      if (!played.length || !played.every((m) => m.players.length >= 8)) return { status: 202, body, note: "incomplete" };
+      this.keep(key, body);
+      return { status: 200, body };
+    });
+  }
+
   // ---- dashboard data ----
 
   snapshot() {
@@ -318,6 +491,12 @@ export class Stats extends DurableObject {
         dailyCap: Number(this.env.OPENDOTA_DAILY_CAP) || DEFAULT_DAILY_CAP,
         cacheSeconds: Number(this.env.OPENDOTA_CACHE_SECONDS) || DEFAULT_CACHE_SECONDS,
         keySet: !!this.env.OPENDOTA_API_KEY,
+      },
+      cito: {
+        usedToday: this.citoUsedToday(),
+        dailyCap: Number(this.env.CITO_DAILY_CAP) || CITO_DEFAULT_CAP,
+        cacheSeconds: Number(this.env.CITO_CACHE_SECONDS) || CITO_DEFAULT_CACHE_SECONDS,
+        keySet: !!this.env.CITO_API_KEY,
       },
     };
   }

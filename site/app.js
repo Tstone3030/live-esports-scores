@@ -119,6 +119,7 @@ function card(series, state, onOpen, pending = false) {
   const head = el("div", "meta");
   head.append(el("span", "meta-t", tournamentOf(series) ?? ""));
   if (series.format?.nameShortened) head.append(el("span", "chip fmt", series.format.nameShortened));
+  if (series.cito) head.append(el("span", "chip cito", "Cito")); // a match only Cito lists
   c.append(head);
 
   // Column labels for the per-map scores (M1, M2, ...), aligned with the team rows below.
@@ -160,6 +161,7 @@ function card(series, state, onOpen, pending = false) {
   }
   const s = el("div", "status " + status.toLowerCase(), label);
   if (live && games.some((g) => g.od && !g.finished)) s.append(el("span", "chip od", "OpenDota"));
+  if (live && games.some((g) => g.cito?.scores && !g.finished)) s.append(el("span", "chip cito", "Cito")); // score and round from Cito
   if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
   foot.append(s);
 
@@ -260,9 +262,9 @@ function syncToolbar() {
   });
   const bar = $("#toolbar");
   if (!bar) return;
-  bar.hidden = !!selected || !lastRows.length;
+  bar.hidden = !!selected || !viewRows().length;
   const sel = $("#f-tournament");
-  const names = [...new Set(lastRows.map((r) => tournamentOf(r.s)).filter(Boolean))].sort();
+  const names = [...new Set(viewRows().map((r) => tournamentOf(r.s)).filter(Boolean))].sort();
   if (listFilter.tournament && !names.includes(listFilter.tournament)) listFilter.tournament = "";
   // Rebuild only when the list of tournaments changed, so an open dropdown isn't closed by a refresh.
   const sig = names.join("\u0000");
@@ -275,8 +277,8 @@ function syncToolbar() {
 
 // Dota 2 rows get OpenDota's numbers laid over GRID's. lastRows itself keeps GRID's data only.
 function overlayRow(r) {
-  if (active !== "dota2") return r;
-  const st = shownState(r.s, r.st, "dota2");
+  if (r.s.cito) return r; // a Cito-only match is already Cito's data
+  const st = shownState(r.s, r.st, active);
   return st === r.st ? r : { ...r, st, k: statusOf(r.s, st, Date.now()) };
 }
 // TEMPORARY (remove at launch): one line saying whether OpenDota is covering a Dota 2 match.
@@ -286,19 +288,37 @@ function odStatusLine(series, st) {
 // Dota 2 only: OpenDota's finished maps fill what GRID has no stats for, its live feed is laid over
 // any map still in progress, and a map it ended gets its players once OpenDota has them. None of
 // this ever changes the GRID data itself, and GRID's own stats win as soon as they exist.
-const shownState = (series, st, game) =>
-  game === "dota2" ? window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st))) : st;
+// CS2 and Valorant: Cito's live round and score go over a map GRID shows in progress (CS2), and a
+// finished map GRID sent only zeros for gets Cito's player stats. GRID's numbers win once they exist.
+const shownState = (series, st, game) => {
+  if (game === "dota2") return window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st)));
+  if ((game === "cs2" || game === "valorant") && !series.cito) return withTotals(window.Cito.fill(series, window.Cito.apply(series, st, game), game));
+  return st;
+};
+
+// After Cito filled a map, the series totals are summed from the maps again (GRID's own series
+// totals are zeros in that case), but only once no finished map is left without stats.
+function withTotals(st) {
+  if (!st?.cito?.fallback) return st;
+  const started = (st.games ?? []).filter((g) => g.started);
+  if (!started.length || started.some((g) => g.finished && gameAllZero(g))) return st;
+  const tot = comboTeams(started);
+  return { ...st, teams: (st.teams ?? []).map((t) => ({ ...t, players: tot.find((x) => x.id === t.id)?.players ?? t.players })) };
+}
+
+// Rows on screen. The Valorant list also carries matches only Cito lists.
+const viewRows = () => (active === "valorant" ? lastRows.concat(window.Cito.extraRows(lastRows)) : lastRows);
 
 function renderRows() {
   const list = $("#list");
   if (selected) return;
-  if (!lastRows.length) {
+  if (!viewRows().length) {
     list.replaceChildren(el("p", "empty", "No series today."));
     return;
   }
   const now = Date.now();
   const q = listFilter.q.trim().toLowerCase();
-  const rows = lastRows.map(overlayRow).filter((r) =>
+  const rows = viewRows().map(overlayRow).filter((r) =>
     (!listFilter.tournament || tournamentOf(r.s) === listFilter.tournament) &&
     (!q || [...(r.s.teams ?? []).map((t) => t.baseInfo?.name), ...(r.st?.teams ?? []).map((t) => t.name)].some((n) => (n ?? "").toLowerCase().includes(q)))
   );
@@ -385,6 +405,7 @@ function roundExtras(games, sniper) {
     }
     for (const t of g.teams ?? []) {
       for (const p of t.players ?? []) {
+        if (p.fkFill) slot(p.id).fb += p.fkFill; // first bloods from Cito for a map GRID had no stats for
         const n = (p.weaponKills ?? []).filter((w) => sniper.test(w.weaponName ?? "")).reduce((a, w) => a + (w.count ?? 0), 0);
         if (n) slot(p.id).awp += n;
       }
@@ -518,10 +539,13 @@ function boxscore(game, view, teams, series) {
 function roundBanner(g, updatedAt) {
   const rounds = roundsOf(g);
   const done = rounds.filter((s) => s.finished);
-  const wins = (g.teams ?? []).map((t) =>
+  let wins = (g.teams ?? []).map((t) =>
     rounds.length ? done.filter((s) => (s.teams ?? []).find((x) => x.id === t.id)?.won).length : t.score ?? 0
   );
-  const played = rounds.length ? done.length : wins.reduce((a, b) => a + b, 0);
+  let played = rounds.length ? done.length : wins.reduce((a, b) => a + b, 0);
+  // Cito's live round and map score, when it covers this map and is at least as far along as GRID.
+  const cito = g.cito?.scores && !g.finished ? g.cito : null;
+  if (cito) { wins = cito.scores; played = Math.max(0, (cito.round ?? cito.scores.reduce((a, b) => a + b, 0) + 1) - 1); }
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
   // Round timer: how long the open round had run as of GRID's snapshot, ticking up from there
   // and stopping at the longest a round can last. GRID's game clock is the whole map's time
@@ -530,7 +554,14 @@ function roundBanner(g, updatedAt) {
   const snap = updatedAt ? Date.parse(updatedAt) : NaN;
   const sinceStart = open && Number.isFinite(snap) ? Math.max(0, (snap - Date.parse(open.startedAt)) / 1000) : null;
   const label = el("span", "round-label", g.finished ? `Final · ${played} rounds` : `Live · Round ${played + 1}`);
-  if (!g.finished && sinceStart != null && sinceStart <= ROUND_MAX_SECONDS) {
+  if (cito) {
+    // Cito's timer counts down the round, as the game's own clock does; nothing shows between rounds.
+    if (cito.left != null) {
+      const t = tickSpan(cito.left, -1, "clock");
+      t.dataset.min = "0";
+      label.append(document.createTextNode(" · "), t);
+    }
+  } else if (!g.finished && sinceStart != null && sinceStart <= ROUND_MAX_SECONDS) {
     const t = tickSpan(sinceStart, 1, "clock");
     t.dataset.max = String(ROUND_MAX_SECONDS);
     renderTick(t);
@@ -540,6 +571,7 @@ function roundBanner(g, updatedAt) {
     label.append(document.createTextNode(" · Map "), tickSpan(g.clock.currentSeconds, g.clock.ticking ? (g.clock.ticksBackwards ? -1 : 1) : 0, "clock"));
   }
   banner.append(label);
+  if (g.cito) banner.append(el("span", "chip cito", "Cito"));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${wins[0]} – ${wins[1]} ${b.name}`));
   return banner;
@@ -557,6 +589,7 @@ const ROUND_MAX_SECONDS = 155;
 function renderTick(s) {
   let v = Number(s.dataset.base) + (Number(s.dataset.dir) * (Date.now() - Number(s.dataset.t0))) / 1000;
   if (s.dataset.max) v = Math.min(v, Number(s.dataset.max));
+  if (s.dataset.min) v = Math.max(v, Number(s.dataset.min));
   s.textContent = s.dataset.kind === "age" ? fmtAge(v) : fmtClock(v);
 }
 
@@ -690,7 +723,9 @@ function scoreboard(st, series) {
   score.append(el("span", a?.won ? "won" : "", fmt(a?.score)), el("span", "sb-dash", "–"), el("span", b?.won ? "won" : "", fmt(b?.score)));
   const chip = el("span", "chip " + label.toLowerCase(), label);
   const sub = el("div", "sb-sub");
-  sub.append(chip, document.createTextNode([tournamentOf(series), st.format].filter(Boolean).join(" · ")));
+  sub.append(chip);
+  if (st.source === "cito") sub.append(el("span", "chip cito", "Cito"));
+  sub.append(document.createTextNode([tournamentOf(series), st.format].filter(Boolean).join(" · ")));
   mid.append(score, sub);
   box.append(side(a, "left"), mid, side(b, "right"));
   return box;
@@ -733,7 +768,8 @@ function renderDetail(st) {
   if (roundBased(game)) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
-    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: ex.get(p.id)?.awp ?? 0 })) }));
+    const filledView = typeof view === "number" && st.games?.[view]?.citoFill; // Cito has no per-player AWP/Operator kills
+    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: ex.get(p.id)?.fb ?? 0, awp: filledView ? null : ex.get(p.id)?.awp ?? 0 })) }));
     // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
     // and say so instead of presenting a wall of zeros as real stats.
     const all = (teams ?? []).flatMap((t) => t.players ?? []);
@@ -741,7 +777,7 @@ function renderDetail(st) {
     if (played && all.length && all.every((p) => !p.kills && !p.deaths && !p.killAssistsGiven && !p.damageDealt)) {
       teams = teams.map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, kills: null, deaths: null, killAssistsGiven: null, damageDealt: null, headshots: null })) }));
       cap.append(el("div", "status stats-note", `GRID isn't sending player kills, deaths, assists or damage for ${typeof view === "number" ? "this map" : "this match"}, so those show as –. Scores and rounds are unaffected.`));
-    } else if (view === "total" || view === "combo") {
+    } else if ((view === "total" || view === "combo") && st.source !== "cito") {
       // Finished maps were restored above, but a map in progress whose numbers GRID dropped is left out.
       const lost = src.map((g, i) => ({ g, n: (st.games ?? []).indexOf(g) + 1 })).filter(({ g }) => g.started && !g.finished && gameAllZero(g));
       if (lost.length) cap.append(el("div", "status stats-note", `Map ${lost.map((x) => x.n).join(", ")} is in progress and GRID isn't sending its player stats, so these totals only include finished maps.`));
@@ -754,11 +790,22 @@ function renderDetail(st) {
     ? "OpenDota reports this map is over. GRID's final score and player stats will follow."
     : odGame.noGridStats ? "Kills and clock are from OpenDota. GRID hasn't started sending this map yet, so there are no player stats."
     : "Kills and clock are from OpenDota, which runs about 4 minutes ahead of GRID. Player stats are GRID's and may lag."));
+  const cg = typeof view === "number" ? st.games?.[view] : null;
+  const sn = game === "valorant" ? "Operator" : "AWP";
+  if (st.source === "cito") {
+    const noLines = !(teams ?? []).some((t) => (t.players ?? []).length);
+    cap.append(el("div", "status stats-note", noLines
+      ? (st.finished || cg?.finished ? "Cito doesn't have player stats for this match yet. They appear once it has processed the match." : "Scores are from Cito. Player stats appear once the match is over.")
+      : `Scores and stats are from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
+  } else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
+  else if (cg?.cito?.scores && !cg.finished) cap.append(el("div", "status stats-note", "Round, round timer and map score are from Cito, which runs ahead of GRID. Player stats are GRID's and may lag."));
+  else if (st.cito?.fallback && (view === "total" || view === "combo")) cap.append(el("div", "status stats-note", `Map ${st.cito.maps.join(", ")} player stats come from Cito, so ${sn} kills only count the other maps.`));
   cap.append(boxscore(game, view, teams, selected.series));
+  if (st.cito?.fallback && st.cito.maps?.length && st.updatedAt) cap.append(el("div", "status cap-foot", `Map ${st.cito.maps.join(", ")} stats from Cito.`));
   if (st.od?.fallback && !st.updatedAt) cap.append(el("div", "status cap-foot", "GRID has no data for this match. Stats from OpenDota."));
   else if (st.od?.fallback && st.od.maps?.length) cap.append(el("div", "status cap-foot", `Map ${st.od.maps.join(", ")} stats from OpenDota.`));
   if (st.updatedAt) {
-    const foot = el("div", "status cap-foot", "GRID data updated " + new Date(st.updatedAt).toLocaleTimeString());
+    const foot = el("div", "status cap-foot", (st.source === "cito" ? "Cito data updated " : "GRID data updated ") + new Date(st.updatedAt).toLocaleTimeString());
     if (!st.finished) foot.append(document.createTextNode(" · "), tickSpan((Date.now() - Date.parse(st.updatedAt)) / 1000, 1, "age"));
     cap.append(foot);
   }
@@ -770,13 +817,14 @@ function renderDetail(st) {
 async function refreshDetail() {
   const list = $("#list");
   try {
-    let st = detailCache.get(selected.series.id);
-    if (!st) {
+    let st = selected.series.cito ? window.Cito.stateFor(selected.series) : detailCache.get(selected.series.id);
+    if (!st && !selected.series.cito) {
       const d = await gql(apiPath(selected.game, "/series-state"), Q.seriesDetail, { id: selected.series.id });
       st = keepStats(d.seriesState);
       if (st?.finished) detailCache.set(selected.series.id, st);
     }
     if (selected.game === "dota2") window.ODFallback.consider([{ s: selected.series, st }]);
+    else if (!selected.series.cito) window.Cito.consider([{ s: selected.series, st }], selected.game);
     const shown = shownState(selected.series, st, selected.game);
     if (!shown) throw new Error("No stats available for this match yet");
     lastDetail.set(selected.series.id, { st, at: new Date() });
@@ -1031,6 +1079,7 @@ async function refresh() {
     const states = series.map((s) => finishedStates.get(s.id) ?? (fetched.has(s.id) ? fetched.get(s.id) : wantsFetch(s, now) ? lastStates.get(s.id) ?? null : null));
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
     if (active === "dota2") window.ODFallback.consider(lastRows);
+    else if (active === "cs2" || active === "valorant") { window.Cito.consider(lastRows, active); window.Cito.poll(); }
     syncToolbar();
     renderRows();
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
@@ -1092,3 +1141,31 @@ document.querySelectorAll("[data-od-toggle]").forEach((b) =>
   })
 );
 window.ODOverlay.start();
+
+// ---- Cito (CS2 and Valorant) ----
+// Poll Cito's live feed only for the game on screen: CS2 while a match is live or about to start (or
+// its match is open), Valorant while its tab is open (Cito may list live matches GRID doesn't).
+window.Cito.want = () => {
+  if (selected) {
+    if (selected.series.cito) return "valorant";
+    return selected.game === "cs2" && !lastDetail.get(selected.series.id)?.st?.finished ? "cs2" : null;
+  }
+  if (active === "valorant") return "valorant";
+  if (active !== "cs2") return null;
+  const now = Date.now();
+  return lastRows.some((r) => r.k === "live" || r.k === "live?" || (r.k === "upcoming" && new Date(r.s.startTimeScheduled) - now < 20 * 60e3)) ? "cs2" : null;
+};
+window.Cito.onChange = () => {
+  if (selected) {
+    if (selected.game !== "cs2" && selected.game !== "valorant") return;
+    const prev = lastDetail.get(selected.series.id);
+    if (!prev) return refreshDetail();
+    const base = selected.series.cito ? window.Cito.stateFor(selected.series) : prev.st;
+    const shown = base && shownState(selected.series, base, selected.game);
+    if (!shown) return;
+    if (selected.series.cito) lastDetail.set(selected.series.id, { st: base, at: new Date() });
+    checkSounds(selected.series.id, shown, selected.game);
+    $("#list").replaceChildren(renderDetail(shown));
+  } else if (active === "cs2" || active === "valorant") renderRows();
+};
+window.Cito.start();

@@ -1,6 +1,6 @@
-// Cloudflare Worker: thin, read-only proxy in front of GRID's GraphQL APIs and the OpenDota
-// live feed. Keeps GRID_API_KEY, RIOT_API_KEY and OPENDOTA_API_KEY server-side so they never
-// ship to the browser. Usage counters, the shared OpenDota copy and the OpenDota daily cap live
+// Cloudflare Worker: thin, read-only proxy in front of GRID's GraphQL APIs, the OpenDota live
+// feed and Cito (CS2 / Valorant). Keeps GRID_API_KEY, RIOT_API_KEY, OPENDOTA_API_KEY and CITO_API_KEY server-side so they never
+// ship to the browser. Usage counters, the shared OpenDota/Cito copies and their daily caps live
 // in the Stats Durable Object (src/stats.js); the admin dashboard reads them back.
 
 import { Stats } from "./stats.js";
@@ -125,6 +125,37 @@ export default {
       track(env, ctx, request, { requests: 1 });
       const stub = statsStub(env);
       const r = od[1] === "live" ? await stub.openDotaLive() : await stub.openDotaData(od[2] ? "match" : od[1], od[2]);
+      return new Response(r.body, {
+        status: r.status,
+        headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.note ? { "X-Data-Note": r.note } : {}) },
+      });
+    }
+
+    // ---- Cito (CS2 and Valorant): live feeds, recent-match lists, finished-map stats. Same
+    // pattern as OpenDota: one shared trimmed copy, its own daily call cap. ----
+    const ci = request.method === "GET"
+      ? /^\/cito\/(cs2\/live|valorant\/live|cs2\/past|valorant\/past|cs2\/maps\/(cs2-match-\d{1,10})|valorant\/match\/(val-match-\d{1,10}))$/.exec(url.pathname)
+      : null;
+    if (ci) {
+      const origin = request.headers.get("Origin");
+      if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
+        track(env, ctx, request, { blocked_requests: 1 }, false);
+        return new Response("Forbidden origin", { status: 403, headers });
+      }
+      if (!env.CITO_API_KEY || !env.STATS) {
+        return new Response(JSON.stringify({ error: "Cito is not configured on the Worker" }), {
+          status: 503, headers: { ...headers, "Content-Type": "application/json", ...NO_STORE },
+        });
+      }
+      track(env, ctx, request, { requests: 1 });
+      const stub = statsStub(env);
+      const what = ci[1];
+      const r = what === "cs2/live" ? await stub.citoLive("cs2")
+        : what === "valorant/live" ? await stub.citoLive("valorant")
+        : what === "cs2/past" ? await stub.citoData("cs2past")
+        : what === "valorant/past" ? await stub.citoData("valpast")
+        : ci[2] ? await stub.citoData("cs2maps", ci[2])
+        : await stub.citoData("valmatch", ci[3]);
       return new Response(r.body, {
         status: r.status,
         headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.note ? { "X-Data-Note": r.note } : {}) },

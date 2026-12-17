@@ -13,6 +13,11 @@ ALLOWED_ORIGIN = "https://tstone3030.github.io"
 OPENDOTA_DAILY_CAP = "5000"
 OPENDOTA_CACHE_SECONDS = "15"
 
+# Cito (CS2 and Valorant). The key is a secret:  npx wrangler secret put CITO_API_KEY
+# Pro plan: 250,000 calls a month (about 8,300 a day).
+CITO_DAILY_CAP = "8000"
+CITO_CACHE_SECONDS = "15"
+
 # Admin dashboard at /admin. The token is a secret:  npx wrangler secret put ADMIN_TOKEN
 
 # Usage counters, the shared OpenDota copy and the daily cap are kept in one SQLite-backed
