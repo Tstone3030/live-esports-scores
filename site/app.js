@@ -219,10 +219,28 @@ function sectionsFor(rows, now) {
   const soon = open.filter((r) => t(r) <= now + SOON_MS).sort(byTime);
   const later = open.filter((r) => t(r) > now + SOON_MS).sort(byTime);
   const done = rows.filter((r) => r.k === "final").sort((a, b) => t(b) - t(a));
+  // "Later" is split by the viewer's calendar day, so Dec 17 and Dec 18 matches sit in separate sections.
+  const dayKey = (ms) => { const d = new Date(ms); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+  const today = dayKey(now);
+  const tomorrow = dayKey(now + 24 * 3600e3);
+  const fmtDay = (ms, opts) => new Date(ms).toLocaleDateString([], opts);
+  const days = [];
+  for (const r of later) {
+    const k = dayKey(t(r));
+    let g = days[days.length - 1];
+    if (!g || g.day !== k) {
+      const label = k === today ? "Later today"
+        : k === tomorrow ? "Tomorrow · " + fmtDay(t(r), { weekday: "short", month: "short", day: "numeric" })
+        : fmtDay(t(r), { weekday: "long", month: "short", day: "numeric" });
+      g = { key: "later", day: k, title: label, rows: [] };
+      days.push(g);
+    }
+    g.rows.push(r);
+  }
   return [
     { key: "live", title: "Live now", rows: live },
     { key: "soon", title: "Starting soon", rows: soon },
-    { key: "later", title: "Later", rows: later },
+    ...days,
     { key: "late", title: "Overdue · no data from GRID yet", rows: late },
     { key: "done", title: "Finished", rows: done },
   ];
