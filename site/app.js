@@ -205,7 +205,11 @@ function tournamentOf(s) {
 const listFilter = { tournament: "", q: "" };
 let lastRows = []; // [{ s, st, k }] from the latest refresh
 let showFinished = false;
-try { showFinished = localStorage.getItem("list.showFinished") === "1"; } catch { /* storage may be blocked */ }
+let showLate = false; // Overdue matches start hidden
+try {
+  showFinished = localStorage.getItem("list.showFinished") === "1";
+  showLate = localStorage.getItem("list.showLate") === "1";
+} catch { /* storage may be blocked */ }
 
 const SOON_MS = 3 * 3600e3; // matches starting within 3 hours (or already due) are "Starting soon"
 const OVERDUE_MS = 2 * 3600e3; // past their start time by this much with no data from GRID: "Overdue"
@@ -305,16 +309,20 @@ function renderRows() {
   }
   list.replaceChildren(...groups.map((g) => {
     const sec = el("section", "group " + g.key);
-    const collapsed = g.key === "done" && !showFinished;
-    const head = el(g.key === "done" ? "button" : "h2", "group-head");
+    const foldable = g.key === "done" || g.key === "late";
+    const isShown = g.key === "done" ? showFinished : showLate;
+    const collapsed = foldable && !isShown;
+    const head = el(foldable ? "button" : "h2", "group-head");
     head.append(el("span", "group-title", g.title), el("span", "group-count", String(g.rows.length)));
-    if (g.key === "done") {
+    if (foldable) {
       head.type = "button";
       head.setAttribute("aria-expanded", String(!collapsed));
       head.append(el("span", "group-toggle", collapsed ? "Show" : "Hide"));
       head.addEventListener("click", () => {
-        showFinished = !showFinished;
-        try { localStorage.setItem("list.showFinished", showFinished ? "1" : "0"); } catch { /* ignore */ }
+        if (g.key === "done") showFinished = !showFinished; else showLate = !showLate;
+        try {
+          localStorage.setItem(g.key === "done" ? "list.showFinished" : "list.showLate", (g.key === "done" ? showFinished : showLate) ? "1" : "0");
+        } catch { /* ignore */ }
         renderRows();
       });
     }
