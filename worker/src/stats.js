@@ -62,6 +62,7 @@ function trimCs2Live(rows) {
     m1: num(m.currentMapScore?.team1), m2: num(m.currentMapScore?.team2),
     ct: num(m.currentScoreCt), t: num(m.currentScoreT), ctTeam: m.ctTeam ?? null,
     at: m.latestSnapshotAt ?? null, starts: m.startsAt ?? null, live: m.liveDataAvailable !== false,
+    l1: m.teams?.team1LogoUrl ?? m.team1LogoUrl ?? null, l2: m.teams?.team2LogoUrl ?? m.team2LogoUrl ?? null,
   }));
 }
 function trimCs2Past(rows) {
@@ -90,6 +91,7 @@ function trimValLive(rows) {
     id: m.id, event: m.event_name, stage: m.stage_name, bo: m.best_of, status: m.status,
     t1: m.teams?.team1_name, t2: m.teams?.team2_name, tag1: m.teams?.team1_tag ?? null, tag2: m.teams?.team2_tag ?? null,
     s1: num(m.score?.team1) ?? 0, s2: num(m.score?.team2) ?? 0, starts: m.starts_at ?? null, at: m.last_synced_at ?? null,
+    l1: m.teams?.team1_logo_url ?? null, l2: m.teams?.team2_logo_url ?? null,
     games: (m.games ?? []).map((g, i) => {
       const s1 = num(g.team1_score ?? g.team1Score), s2 = num(g.team2_score ?? g.team2Score);
       const out = { map: g.map, s1, s2, dur: g.duration ?? null };

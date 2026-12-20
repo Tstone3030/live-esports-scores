@@ -74,7 +74,8 @@ function logoFor(series, team) {
     .map((t) => t.baseInfo)
     .find((b) => b && ((team.id && b.id === team.id) || b.name === team.name));
   const url = info?.logoUrl;
-  return typeof url === "string" && url.startsWith("https://") ? url : null;
+  if (typeof url === "string" && url.startsWith("https://")) return url;
+  return window.Cito?.logo?.(series, team.name) ?? null; // Cito's logo when GRID has none (and for Cito-only matches)
 }
 
 function teamLabel(series, team, tag = "span") {

@@ -31,6 +31,7 @@
   var snapKept = {}; // cs2 match id -> end-of-map snapshots from the Worker (kept in memory only, they are replaced by indexed stats)
   var cs2Live = [], valLive = [], cs2Past = [], valPast = [];
   var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0;
+  var logos = { cs2: {}, valorant: {} }; // team name -> logo URL, learned from Cito's lists
   var retryAt = new Map();
   var polling = false; // the live poll is running
   var looking = false; // a zero-stats lookup is running (separate, so neither blocks the other)
@@ -385,6 +386,20 @@
   var ok = function (r) { return r.status === 200 && r.json; };
   var sig = function (x) { return JSON.stringify(x); };
 
+  function learnLogos(game, rows) {
+    (rows || []).forEach(function (m) {
+      if (m.l1 && /^https:\/\//.test(m.l1) && m.t1) logos[game][H.norm(m.t1)] = m.l1;
+      if (m.l2 && /^https:\/\//.test(m.l2) && m.t2) logos[game][H.norm(m.t2)] = m.l2;
+    });
+  }
+
+  // A team's logo from Cito, for teams GRID has none for and for the matches only Cito lists.
+  api.logo = function (series, name) {
+    var g = series && series.title && series.title.nameShortened;
+    var game = g === "val" ? "valorant" : g === "cs2" ? "cs2" : null;
+    return game && name ? logos[game][H.norm(name)] || null : null;
+  };
+
   async function refreshList(path, kind) {
     var r = await get(path);
     if (!ok(r)) return false;
@@ -393,6 +408,7 @@
     else if (kind === "vallive") { valLive = r.json; valLiveAt = Date.now(); }
     else if (kind === "cs2past") { cs2Past = r.json; cs2PastAt = Date.now(); }
     else { valPast = r.json; valPastAt = Date.now(); }
+    learnLogos(kind.slice(0, 3) === "cs2" ? "cs2" : "valorant", r.json);
     return sig(r.json) !== before;
   }
 
