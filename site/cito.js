@@ -113,6 +113,12 @@
   // Cito's round, timer and map score go over the map being played. When GRID hasn't started that map
   // yet (it is usually a little behind), the map is added from Cito alone: score, round and timer, with the
   // players listed but no stats until GRID has the map. GRID's numbers take over as soon as it does.
+  function staleRow(m, idx) {
+    if (Math.max(m.m1, m.m2) >= 13 && Math.min(m.m1, m.m2) <= 11) return true; // a regulation map that is over
+    var list = mapsKept[m.id] || mapsLive[m.id] || [];
+    return list.some(function (x) { return x.status === "completed" && x.n <= idx && x.s1 === m.m1 && x.s2 === m.m2; });
+  }
+
   api.apply = function (series, st, game) {
     if (game !== "cs2" || !st || st.finished) return st;
     var hit = liveCs2(series, st);
@@ -125,6 +131,9 @@
     if (idx > all.length) return st; // GRID is more than one map behind
     if (m.m1 == null || m.m2 == null || m.round == null) return st;
     var pending = !g || !g.started;
+    // Between maps Cito's live row keeps describing the map that just ended (its map name, round and score), so
+    // don't start the next map from it. Its score is decided, or it matches a map Cito lists as completed.
+    if (pending && staleRow(m, idx)) return st;
     if (!pending && m.map && g.map && g.map.name && cleanMap(m.map) !== cleanMap(g.map.name)) return st; // not the same map: leave it
     var base = g;
     if (pending) {

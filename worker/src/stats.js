@@ -110,6 +110,7 @@ const HOOK_SEEN_MAX = 400; // event ids remembered, to skip repeats (Cito retrie
 const SNAP_EVERY_ROUNDS = 4;
 const CITO_LIVE_MAPS_MS = 60_000; // a live match's map list is shared for this long
 const HOOK_LOG_MAX = 60; // recent webhook deliveries kept for the dashboard // insurance reads during a map; the one that counts is taken when the map ends
+const SNAP_ENDGAME_DELAY_MS = 3000; // a map can end on any round once a team has 12: read right after each of those rounds
 const SNAP_FINAL_DELAY_MS = 4000; // let Cito's scoreboard include the last round before the final read
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -563,10 +564,14 @@ export class Stats extends DurableObject {
     let outcome = "ignored";
     if (type === "cs2.round.ended") {
       round = num(ev.data?.data?.round_number ?? ev.data?.round_number);
-      if (round == null || round % SNAP_EVERY_ROUNDS === 0) {
+      // Cito's event score trails by a round, so 12 here means the map can end on this round.
+      const sc = ev.data?.data?.score ?? ev.data?.score;
+      const endgame = Math.max(num(sc?.team1) ?? 0, num(sc?.team2) ?? 0) >= 12;
+      if (round == null || round % SNAP_EVERY_ROUNDS === 0 || endgame) {
+        if (endgame) await sleep(SNAP_ENDGAME_DELAY_MS);
         const got = await this.takeSnapshot(matchId, null, null, false);
         this.add(got ? "snap_round" : "snap_missed");
-        outcome = got ? "scoreboard read and saved" : "no live scoreboard";
+        outcome = got ? (round != null && round % SNAP_EVERY_ROUNDS !== 0 ? "endgame read saved" : "scoreboard read and saved") : "no live scoreboard";
       } else {
         outcome = "no read (every 4th round)";
       }

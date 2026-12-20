@@ -191,7 +191,7 @@
     var ct = data.cito || {}, log = ct.hooks || [], snaps = ct.snapshots || [], last = log[0];
     $("hook-cards").innerHTML =
       card("Last delivery", last ? ago(last.t) : "none yet", last ? esc(TYPE_LABEL[last.type] || last.type) + " · " + esc(last.match) : "waiting for a live CS2 match") +
-      card("Round events", fmt(tot.hook_round), fmt(tot.snap_round) + " scoreboard reads saved (every 4th round)") +
+      card("Round events", fmt(tot.hook_round), fmt(tot.snap_round) + " scoreboard reads saved (every 4th round, and every round once a team has 12)") +
       card("Maps ended", fmt(tot.hook_map), fmt(tot.snap_final_exact) + " saved complete" + (tot.snap_final_short ? " · " + fmt(tot.snap_final_short) + " short" : "") + (tot.snap_missed ? " · " + fmt(tot.snap_missed) + " nothing saved" : "")) +
       card("Matches ended", fmt(tot.hook_match), tot.hook_other ? fmt(tot.hook_other) + " other events ignored" : "") +
       card("Rejected", fmt(tot.hook_rejected), "bad signature, stale, or Worker not set up") +
