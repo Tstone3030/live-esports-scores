@@ -108,6 +108,7 @@ const valMatchIsFinal = (m) =>
 // ---- Cito webhooks: end-of-map CS2 stats snapshots ----
 const HOOK_SEEN_MAX = 400; // event ids remembered, to skip repeats (Cito retries reuse the id)
 const SNAP_EVERY_ROUNDS = 4;
+const CITO_LIVE_MAPS_MS = 60_000; // a live match's map list is shared for this long
 const HOOK_LOG_MAX = 60; // recent webhook deliveries kept for the dashboard // insurance reads during a map; the one that counts is taken when the map ends
 const SNAP_FINAL_DELAY_MS = 4000; // let Cito's scoreboard include the last round before the final read
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -476,19 +477,24 @@ export class Stats extends DurableObject {
       if (have) { this.add("cache_hits"); return { status: 200, body: have }; }
       return { status: 404, body: JSON.stringify({ error: "No finished stats kept for that match yet" }) };
     }
-    // cs2maps: one finished match's maps. Kept only once every map has its player lines.
+    // cs2maps: a match's maps with their player lines. A finished match is kept for good once every map
+    // has its player lines. A match still being played is shared for a minute instead, so a map that has
+    // just ended can be filled from Cito's own stats without waiting for the whole match to finish.
     const key = "csm:" + id;
     const have = this.persisted(key, 0);
     if (have) { this.add("cache_hits"); return { status: 200, body: have }; }
+    const live = this.ci[key];
+    if (live && Date.now() - live.at < CITO_LIVE_MAPS_MS) { this.add("cache_hits"); return { status: 200, body: live.body }; }
     return this.shared("ci:" + key, async () => {
       const r = await this.ciGet(`/cs2/matches/${id}/maps`);
       if (!r.ok) return { status: r.status, body: JSON.stringify({ error: r.error }) };
       const maps = trimCs2Maps(citoRows(JSON.parse(r.text)));
       const body = JSON.stringify(maps);
-      // Complete = at least one played map, and every finished map has its player lines.
+      // Ready = at least one finished map, and every finished map has its player lines.
       const played = maps.filter((m) => m.status === "completed");
       if (!played.length || !played.every((m) => m.players.length >= 8)) return { status: 202, body, note: "incomplete" };
-      this.keep(key, body);
+      if (maps.every((m) => m.status === "completed")) this.keep(key, body); // nothing live or upcoming is left: final
+      else this.ci[key] = { at: Date.now(), body };
       return { status: 200, body };
     });
   }

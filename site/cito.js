@@ -15,6 +15,7 @@
   var PAST_REFRESH_MS = 120e3; // recent-match lists, same as the Worker's copy
   var RETRY_MS = 120e3; // a map Cito hasn't finished processing is asked for again after this
   var SNAP_RETRY_MS = 60e3; // saved end-of-map snapshots are asked for again after this
+  var LIVE_MAPS_MS = 60e3; // a live match's map list is asked for again after this (the Worker shares one copy for the same time)
   var TIME_WINDOW = 12 * 3600e3; // a Cito match and a GRID series must start within this of each other
   var WEAK_WINDOW = 3 * 3600e3; // ...within this when the names only loosely match
   var MAX_KEPT = 60;
@@ -26,6 +27,7 @@
 
   var mapsKept = load(K_MAPS); // cs2 match id -> trimmed maps (complete only)
   var valKept = load(K_VAL); // valorant match id -> trimmed match with player lines (complete only)
+  var mapsLive = {}; // cs2 match id -> maps of a match still being played (kept in memory only; the maps that have ended are final)
   var snapKept = {}; // cs2 match id -> end-of-map snapshots from the Worker (kept in memory only, they are replaced by indexed stats)
   var cs2Live = [], valLive = [], cs2Past = [], valPast = [];
   var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0;
@@ -191,14 +193,16 @@
     var hit = idHit(series, st);
     if (!hit) return st;
     // Cito's own finished-map stats are exact; until they are processed, the snapshot taken when the map ended stands in.
-    var how = "indexed", maps = mapsKept[hit.m.id];
-    if (!maps && snapKept[hit.m.id]) { how = "snapshot"; maps = snapMaps(snapKept[hit.m.id], hit.m); }
-    if (!maps) return st;
-    var out = null, filled = [];
+    var indexed = mapsKept[hit.m.id] || mapsLive[hit.m.id] || [];
+    var snap = snapKept[hit.m.id] ? snapMaps(snapKept[hit.m.id], hit.m) : [];
+    var pick = function (list, n) { return list.filter(function (x) { return x.n === n && x.status === "completed" && x.players.length >= 8; })[0]; };
+    var out = null, filled = [], how = "indexed";
     zero.forEach(function (i) {
-      var cm = maps.filter(function (x) { return x.n === i + 1 && x.status === "completed"; })[0];
+      var cm = pick(indexed, i + 1);
+      how = "indexed";
+      if (!cm) { cm = pick(snap, i + 1); how = "snapshot"; }
       var g = st.games[i];
-      if (!cm || cm.players.length < 8) return;
+      if (!cm) return;
       var gridTotal = (g.teams || []).reduce(function (a, t) { return a + (Number(t.score) || 0); }, 0);
       var citoTotal = cm.s1 != null && cm.s2 != null ? cm.s1 + cm.s2 : cm.rounds;
       if (gridTotal && gridTotal !== citoTotal) return; // scores disagree: not the same map
@@ -412,11 +416,23 @@
           var hit = idHit(r.s, r.st);
           if (!hit || mapsKept[hit.m.id]) continue;
           var id = hit.m.id;
-          // Cito's finished-map stats, once it lists the match as having them.
-          if (hit.m.stats && !(retryAt.get(id) > Date.now())) {
+          // The maps GRID sent zeros for. Once Cito's own stats cover all of them there is nothing more to ask.
+          var zero = [];
+          (r.st.games || []).forEach(function (g, i) { if (g.started && g.finished && noStats(g)) zero.push(i + 1); });
+          var have = mapsLive[id] || [];
+          if (zero.every(function (n) { return have.some(function (x) { return x.n === n && x.status === "completed" && x.players.length >= 8; }); })) continue;
+          // Cito's finished-map stats, once it lists the match as having them, or as soon as a map of a
+          // match still being played has ended and Cito has processed it.
+          if ((hit.m.stats || hit.m.live) && !(retryAt.get(id) > Date.now())) {
             var res = await get("/cito/cs2/maps/" + id);
-            if (res.status === 200 && res.json) { mapsKept[id] = res.json; trimKept(mapsKept); save(K_MAPS, mapsKept); changed = true; continue; }
-            retryAt.set(id, Date.now() + RETRY_MS); // not indexed yet
+            if (res.status === 200 && res.json) {
+              var over = res.json.every(function (x) { return x.status === "completed"; });
+              if (over) { mapsKept[id] = res.json; trimKept(mapsKept); save(K_MAPS, mapsKept); delete mapsLive[id]; }
+              else { mapsLive[id] = res.json; retryAt.set(id, Date.now() + LIVE_MAPS_MS); }
+              changed = true;
+              var got = mapsLive[id] || [];
+              if (over || zero.every(function (n) { return got.some(function (x) { return x.n === n && x.status === "completed" && x.players.length >= 8; }); })) continue;
+            } else retryAt.set(id, Date.now() + (hit.m.live ? LIVE_MAPS_MS : RETRY_MS)); // not processed yet
           }
           // Meanwhile, the stats the Worker saved when each map ended (from Cito's webhooks).
           if (!(retryAt.get("snap:" + id) > Date.now())) {
