@@ -305,6 +305,9 @@
     var detail = valKept[m.id];
     var games = (m.games || []).map(function (g, i) {
       var fin = final || i < decided;
+      // Cito lists every map of the series, played or not. Only the map in progress counts as live, and only
+      // once rounds have been played on it; later maps are left out until they start.
+      if (!fin && !(i === decided && (g.s1 || 0) + (g.s2 || 0) > 0)) return null;
       var dg = detail && detail.games && detail.games[i];
       var line = function (side) {
         return (dg && dg.players ? dg.players.filter(function (p) { return p.side === side; }) : []).map(function (cp) {
@@ -321,7 +324,7 @@
           { id: m.t2, name: m.t2, score: g.s2, won: fin && g.s2 > g.s1, players: line("team2") },
         ],
       };
-    });
+    }).filter(Boolean);
     return {
       valid: true, started: true, finished: final, updatedAt: m.at, format: m.bo, source: "cito", games: games,
       teams: [
