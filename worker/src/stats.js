@@ -481,7 +481,9 @@ export class Stats extends DurableObject {
     // has its player lines. A match still being played is shared for a minute instead, so a map that has
     // just ended can be filled from Cito's own stats without waiting for the whole match to finish.
     const key = "csm:" + id;
-    const have = this.persisted(key, 0);
+    let have = this.persisted(key, 0);
+    // An older version kept a list while its match was still live; a copy with a map not finished is not final.
+    if (have) { try { if (!JSON.parse(have).every((m) => m.status === "completed")) have = null; } catch { have = null; } }
     if (have) { this.add("cache_hits"); return { status: 200, body: have }; }
     const live = this.ci[key];
     if (live && Date.now() - live.at < CITO_LIVE_MAPS_MS) { this.add("cache_hits"); return { status: 200, body: live.body }; }
