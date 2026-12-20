@@ -771,7 +771,7 @@ function renderDetail(st) {
     const filledView = typeof view === "number" && st.games?.[view]?.citoFill; // Cito has no per-player AWP/Operator kills
     const rosterOnly = typeof view === "number" && !!st.games?.[view]?.cito?.rosterOnly; // Cito lists the players and agents of the live map, no stats yet
     const citoPending = (typeof view === "number" && st.games?.[view]?.citoPending) || rosterOnly; // a map with no player stats yet
-    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending ? null : ex.get(p.id)?.awp ?? 0 })) }));
+    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending || st.source === "cito" ? null : ex.get(p.id)?.awp ?? 0 })) }));
     // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
     // and say so instead of presenting a wall of zeros as real stats.
     const all = (teams ?? []).flatMap((t) => t.players ?? []);

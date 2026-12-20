@@ -327,11 +327,25 @@
         ],
       };
     }).filter(Boolean);
+    // Series totals: each player's lines added up over the maps that have stats (a map in progress has none yet).
+    var totals = [0, 1].map(function (ti) {
+      var acc = new Map();
+      games.forEach(function (g) {
+        ((g.teams[ti] || {}).players || []).forEach(function (p) {
+          if (p.kills == null) return;
+          var a = acc.get(p.id) || { id: p.id, name: p.name, character: p.character, kills: 0, deaths: 0, killAssistsGiven: 0, damageDealt: null, fkFill: 0 };
+          a.kills += p.kills || 0; a.deaths += p.deaths || 0; a.killAssistsGiven += p.killAssistsGiven || 0;
+          if (p.damageDealt != null) a.damageDealt = (a.damageDealt || 0) + p.damageDealt;
+          acc.set(p.id, a);
+        });
+      });
+      return Array.from(acc.values());
+    });
     return {
       valid: true, started: true, finished: final, updatedAt: m.at, format: m.bo, source: "cito", games: games,
       teams: [
-        { id: m.t1, name: m.t1, score: m.s1, won: final && m.s1 > m.s2, players: [] },
-        { id: m.t2, name: m.t2, score: m.s2, won: final && m.s2 > m.s1, players: [] },
+        { id: m.t1, name: m.t1, score: m.s1, won: final && m.s1 > m.s2, players: totals[0] },
+        { id: m.t2, name: m.t2, score: m.s2, won: final && m.s2 > m.s1, players: totals[1] },
       ],
     };
   }

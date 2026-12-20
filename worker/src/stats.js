@@ -81,6 +81,10 @@ function trimCs2Maps(rows) {
     })),
   }));
 }
+const valLine = (p) => ({
+  side: p.teamSide ?? p.team_side, tag: p.teamTag ?? p.team_tag ?? null, nick: p.nick ?? p.handle, agent: p.agent,
+  k: p.kills, d: p.deaths, a: p.assists, acs: p.acs, adr: p.adr, kast: p.kast, hs: p.hsPct ?? p.hs_pct, fk: p.fk, fd: p.fd, rating: p.rating,
+});
 function trimValLive(rows) {
   return rows.map((m) => ({
     id: m.id, event: m.event_name, stage: m.stage_name, bo: m.best_of, status: m.status,
@@ -93,6 +97,9 @@ function trimValLive(rows) {
       const decided = (num(m.score?.team1) ?? 0) + (num(m.score?.team2) ?? 0);
       if (i === decided && (s1 ?? 0) + (s2 ?? 0) > 0 && !/^completed$/i.test(m.status ?? "")) {
         out.players = (g.players ?? []).map((p) => ({ nick: p.nick ?? p.handle ?? null, agent: p.agent ?? null, side: p.teamSide ?? p.team_side ?? null, tag: p.teamTag ?? p.team_tag ?? null })).filter((p) => p.nick && p.side);
+      } else if (i < decided && (g.players ?? []).filter((p) => p.kills != null).length >= 8) {
+        // A map that has ended while the match goes on: Cito adds its player stats to the live row a little later.
+        out.players = (g.players ?? []).map(valLine).filter((p) => p.nick && p.side);
       }
       return out;
     }),
@@ -104,10 +111,7 @@ function trimValMatch(m) {
     ...trimValLive([m])[0],
     games: (m.games ?? []).map((g) => ({
       map: g.map, s1: num(g.team1Score ?? g.team1_score), s2: num(g.team2Score ?? g.team2_score), dur: g.duration ?? null,
-      players: (g.players ?? []).map((p) => ({
-        side: p.teamSide ?? p.team_side, tag: p.teamTag ?? p.team_tag ?? null, nick: p.nick ?? p.handle, agent: p.agent,
-        k: p.kills, d: p.deaths, a: p.assists, acs: p.acs, adr: p.adr, kast: p.kast, hs: p.hsPct ?? p.hs_pct, fk: p.fk, fd: p.fd, rating: p.rating,
-      })),
+      players: (g.players ?? []).map(valLine),
     })),
   };
 }
