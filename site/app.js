@@ -769,7 +769,8 @@ function renderDetail(st) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
     const filledView = typeof view === "number" && st.games?.[view]?.citoFill; // Cito has no per-player AWP/Operator kills
-    const citoPending = typeof view === "number" && st.games?.[view]?.citoPending; // a map only Cito has so far: no player stats yet
+    const rosterOnly = typeof view === "number" && !!st.games?.[view]?.cito?.rosterOnly; // Cito lists the players and agents of the live map, no stats yet
+    const citoPending = (typeof view === "number" && st.games?.[view]?.citoPending) || rosterOnly; // a map with no player stats yet
     teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending ? null : ex.get(p.id)?.awp ?? 0 })) }));
     // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
     // and say so instead of presenting a wall of zeros as real stats.
@@ -797,6 +798,7 @@ function renderDetail(st) {
     const noLines = !(teams ?? []).some((t) => (t.players ?? []).length);
     cap.append(el("div", "status stats-note", noLines
       ? (st.finished || cg?.finished ? "Cito doesn't have player stats for this match yet. They appear once it has processed the match." : "Scores are from Cito. Player stats appear once the match is over.")
+      : cg?.cito?.rosterOnly ? "Scores, players and agents are from Cito. Player stats appear once this map is over."
       : `Scores and stats are from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
   } else if (cg?.citoFill === "snapshot") cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from the live stats Cito reported when the map ended. Cito's final stats will replace them once processed. FB is Cito's entry kills, DMG is estimated from ADR, and ${sn} kills aren't available.`));
   else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));

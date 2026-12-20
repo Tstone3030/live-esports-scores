@@ -310,7 +310,9 @@
       if (!fin && !(i === decided && (g.s1 || 0) + (g.s2 || 0) > 0)) return null;
       var dg = detail && detail.games && detail.games[i];
       var line = function (side) {
-        return (dg && dg.players ? dg.players.filter(function (p) { return p.side === side; }) : []).map(function (cp) {
+        // Finished maps use Cito's stat lines; the map in progress only has the roster and agents so far.
+        var src = dg && dg.players ? dg.players : (g.players || []);
+        return src.filter(function (p) { return p.side === side; }).map(function (cp) {
           return {
             id: (cp.tag || side) + ":" + H.norm(cp.nick), name: cp.nick, character: { name: cp.agent }, kills: cp.k, deaths: cp.d,
             killAssistsGiven: cp.a, damageDealt: cp.adr != null ? Math.round(cp.adr * ((g.s1 || 0) + (g.s2 || 0))) : null, fkFill: cp.fk, fromCito: true,
@@ -318,7 +320,7 @@
         });
       };
       return {
-        id: m.id + ":" + (i + 1), sequenceNumber: i + 1, started: true, finished: fin, map: { name: g.map }, segments: [], cito: { source: true },
+        id: m.id + ":" + (i + 1), sequenceNumber: i + 1, started: true, finished: fin, map: { name: g.map }, segments: [], cito: { source: true, rosterOnly: !fin && !!(g.players && g.players.length) },
         teams: [
           { id: m.t1, name: m.t1, score: g.s1, won: fin && g.s1 > g.s2, players: line("team1") },
           { id: m.t2, name: m.t2, score: g.s2, won: fin && g.s2 > g.s1, players: line("team2") },

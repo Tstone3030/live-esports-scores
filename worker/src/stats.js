@@ -86,7 +86,16 @@ function trimValLive(rows) {
     id: m.id, event: m.event_name, stage: m.stage_name, bo: m.best_of, status: m.status,
     t1: m.teams?.team1_name, t2: m.teams?.team2_name, tag1: m.teams?.team1_tag ?? null, tag2: m.teams?.team2_tag ?? null,
     s1: num(m.score?.team1) ?? 0, s2: num(m.score?.team2) ?? 0, starts: m.starts_at ?? null, at: m.last_synced_at ?? null,
-    games: (m.games ?? []).map((g) => ({ map: g.map, s1: num(g.team1_score ?? g.team1Score), s2: num(g.team2_score ?? g.team2Score), dur: g.duration ?? null })),
+    games: (m.games ?? []).map((g, i) => {
+      const s1 = num(g.team1_score ?? g.team1Score), s2 = num(g.team2_score ?? g.team2Score);
+      const out = { map: g.map, s1, s2, dur: g.duration ?? null };
+      // Cito has no player stats while a map is being played, but it does list the players and their agents.
+      const decided = (num(m.score?.team1) ?? 0) + (num(m.score?.team2) ?? 0);
+      if (i === decided && (s1 ?? 0) + (s2 ?? 0) > 0 && !/^completed$/i.test(m.status ?? "")) {
+        out.players = (g.players ?? []).map((p) => ({ nick: p.nick ?? p.handle ?? null, agent: p.agent ?? null, side: p.teamSide ?? p.team_side ?? null, tag: p.teamTag ?? p.team_tag ?? null })).filter((p) => p.nick && p.side);
+      }
+      return out;
+    }),
   }));
 }
 // One finished Valorant match, with player lines (kept in storage; the list leaves them out).
