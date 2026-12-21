@@ -94,6 +94,52 @@ async function tokenOk(env, request) {
   return diff === 0;
 }
 
+// ---- Abuse limits ----
+// Per-visitor rate limit, kept in this Worker instance's memory. It is approximate: Cloudflare runs the Worker
+// in several places and instances, each counting on its own, so a determined visitor gets some multiple of the
+// limit. That is enough to stop a script hammering the address; it costs no storage or extra calls.
+const RATE_WINDOW_MS = 60_000;
+const SITE_PER_MINUTE = 240; // a person using the site with several tabs open stays well under this
+const ADMIN_PER_MINUTE = 30;
+const rateSeen = new Map(); // "bucket|ip" -> { start, n }
+
+function overLimit(env, request, bucket) {
+  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  const limit = bucket === "admin" ? ADMIN_PER_MINUTE : Number(env.RATE_LIMIT_PER_MINUTE) || SITE_PER_MINUTE;
+  const now = Date.now();
+  const key = bucket + "|" + ip;
+  let r = rateSeen.get(key);
+  if (!r || now - r.start >= RATE_WINDOW_MS) { r = { start: now, n: 0 }; rateSeen.set(key, r); }
+  r.n++;
+  if (rateSeen.size > 5000) for (const [k, v] of rateSeen) if (now - v.start >= RATE_WINDOW_MS) rateSeen.delete(k);
+  return r.n > limit ? Math.max(1, Math.ceil((r.start + RATE_WINDOW_MS - now) / 1000)) : 0; // seconds to wait, or 0
+}
+
+// A short hash of the visitor's address for the admin lockout (the address itself is never stored).
+async function visitorHash(request) {
+  const raw = "admin|" + (request.headers.get("CF-Connecting-IP") ?? "unknown");
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  return [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Checks the admin token with a lockout after repeated wrong guesses. Returns null when the token is right,
+// otherwise the Response to send (503 not configured, 401 wrong, 429 locked out).
+async function adminCheck(env, ctx, request, asJson = false) {
+  const reply = (status, text, extra = {}) => asJson
+    ? new Response(JSON.stringify({ error: text }), { status, headers: { "Content-Type": "application/json", ...NO_STORE, ...extra } })
+    : new Response(text, { status, headers: { ...NO_STORE, ...extra } });
+  const ok = await tokenOk(env, request);
+  if (ok === null) return reply(503, "ADMIN_TOKEN is not set on the Worker");
+  if (!env.STATS) return ok ? null : reply(401, "Unauthorized");
+  const h = await visitorHash(request);
+  const stub = statsStub(env);
+  const gate = await stub.adminGate(h);
+  if (gate.locked) return reply(429, "Too many wrong tokens. Try again later.", { "Retry-After": String(gate.retry) });
+  if (ok) { if (gate.hadFails) ctx.waitUntil(Promise.resolve(stub.adminOk(h)).catch(() => {})); return null; }
+  const f = await stub.adminFailed(h);
+  return f.locked ? reply(429, "Too many wrong tokens. Try again later.", { "Retry-After": String(f.retry) }) : reply(401, "Unauthorized");
+}
+
 // The Cito explorer (admin only): read-only GETs for the games the site uses. Anything about the account
 // itself (webhooks, keys, billing) is refused, and every call counts against the same daily cap.
 const EXPLORE_OK = /^\/(cs2|valorant|dota2|lol|cod)\/[A-Za-z0-9._~\-/%:,=&?+]*$/;
@@ -114,9 +160,10 @@ export default {
       });
     }
     if (request.method === "GET" && url.pathname === "/admin/stats") {
-      const ok = await tokenOk(env, request);
-      if (ok === null) return new Response("ADMIN_TOKEN is not set on the Worker", { status: 503, headers: NO_STORE });
-      if (!ok) return new Response("Unauthorized", { status: 401, headers: NO_STORE });
+      const wait = overLimit(env, request, "admin");
+      if (wait) return new Response("Too many requests", { status: 429, headers: { ...NO_STORE, "Retry-After": String(wait) } });
+      const denied = await adminCheck(env, ctx, request);
+      if (denied) return denied;
       if (!env.STATS) return new Response("Stats storage is not configured", { status: 503, headers: NO_STORE });
       const snap = await statsStub(env).snapshot();
       return new Response(JSON.stringify(snap), { headers: { "Content-Type": "application/json", ...NO_STORE } });
@@ -125,14 +172,24 @@ export default {
     if (request.method === "GET" && url.pathname === "/admin/cito") {
       const hdr = { ...headers, "Content-Type": "application/json", ...NO_STORE };
       const err = (status, error) => new Response(JSON.stringify({ error }), { status, headers: hdr });
-      const ok = await tokenOk(env, request);
-      if (ok === null) return err(503, "ADMIN_TOKEN is not set on the Worker");
-      if (!ok) return err(401, "Unauthorized");
+      const wait = overLimit(env, request, "admin");
+      if (wait) return new Response(JSON.stringify({ error: "Too many requests" }), { status: 429, headers: { ...hdr, "Retry-After": String(wait) } });
+      const denied = await adminCheck(env, ctx, request, true);
+      if (denied) return denied;
       if (!env.CITO_API_KEY || !env.STATS) return err(503, "Cito is not configured on the Worker");
       const path = url.searchParams.get("path") ?? "";
       if (path.length > 400 || !EXPLORE_OK.test(path) || EXPLORE_NO.test(path)) return err(400, "That path isn't allowed. Use a /cs2, /valorant, /dota2, /lol or /cod path.");
       const r = await statsStub(env).citoExplore(path);
       return new Response(r.ok ? r.text : JSON.stringify({ error: r.error }), { status: r.ok ? 200 : r.status, headers: hdr });
+    }
+
+    // ---- Per-visitor rate limit for everything the site calls (the signed Cito webhooks are exempt) ----
+    if (!/^\/cito\/(webhook|live-hook)$/.test(url.pathname)) {
+      const wait = overLimit(env, request, "site");
+      if (wait) {
+        track(env, ctx, request, { rate_limited: 1 }, false);
+        return new Response("Too many requests", { status: 429, headers: { ...headers, "Retry-After": String(wait), ...NO_STORE } });
+      }
     }
 
     // ---- OpenDota: the live feed (one shared copy for every viewer), plus recent pro matches,

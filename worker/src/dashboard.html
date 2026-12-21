@@ -158,7 +158,7 @@
       .catch(function () { showLogin("Couldn't reach the Worker."); });
   }
 
-  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "cito_calls_explore", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "live_hooks", "live_hook_tests", "live_hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
+  var METRICS = ["requests", "cache_hits", "grid_throttled", "rate_limited", "admin_failed", "admin_locked", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "cito_calls_explore", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "live_hooks", "live_hook_tests", "live_hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
   function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
   function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
   function fmt(n) { return Number(n || 0).toLocaleString(); }
@@ -339,7 +339,9 @@
       card("Cito calls", fmt(tot.cito_calls), fmt(tot.cito_calls_live) + " live · " + fmt(tot.cito_calls_snap) + " snapshots · " + fmt(tot.cito_calls_past + tot.cito_calls_detail + tot.cito_calls_explore) + " other") +
       card("Cito webhooks", fmt(tot.cito_webhooks), "signed deliveries received") +
       card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
-      card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "");
+      card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "") +
+      card("Abuse limits", fmt((tot.rate_limited || 0) + (tot.grid_throttled || 0) + (tot.admin_locked || 0)),
+        fmt(tot.rate_limited || 0) + " rate limited · " + fmt(tot.grid_throttled || 0) + " GRID calls held back · " + fmt(tot.admin_failed || 0) + " wrong admin tokens (" + fmt(tot.admin_locked || 0) + " lockouts)");
     var od = data.openDota, ct = data.cito || { usedToday: 0, dailyCap: 8000, keySet: false };
     $("gauges").innerHTML =
       gauge("OpenDota calls today", od.usedToday, od.dailyCap, od.keySet ? "Calls stop at the cap; the site falls back to GRID." : "No OpenDota key is set on the Worker yet.") +

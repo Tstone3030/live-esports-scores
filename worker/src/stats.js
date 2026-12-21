@@ -153,6 +153,10 @@ const hourKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 13); // 2
 const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10); // 2026-12-14
 
 const GRID_CACHE_MAX = 300; // shared GRID/Riot answers kept in memory
+const GRID_PER_MINUTE = 18; // GRID allows about 20 calls a minute per key: keep a little under it, for every viewer together
+const ADMIN_FAILS = 5; // wrong admin tokens from one visitor before a lockout...
+const ADMIN_FAIL_WINDOW_MS = 15 * 60_000; // ...counted within this long
+const ADMIN_LOCK_MS = 15 * 60_000; // ...and how long the lockout lasts
 const GRID_STALE_MS = 5 * 60_000; // an expired copy is served instead of an error for this long when GRID fails or rate-limits
 
 export class Stats extends DurableObject {
@@ -178,12 +182,14 @@ export class Stats extends DurableObject {
     this.ci = {}; // Cito: key -> { at, body } shared copies of the live feeds and recent-match lists
     this.ciUsed = { day: "", n: 0 };
     this.ciBackoffUntil = 0;
+    this.gridCalls = { g: [], r: [] }; // when the last upstream GRID / Riot calls were made (a minute's worth)
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS hourly (hour TEXT NOT NULL, metric TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, metric))"
       );
       this.sql.exec("CREATE TABLE IF NOT EXISTS od_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)");
       this.sql.exec("CREATE TABLE IF NOT EXISTS visitors (day TEXT NOT NULL, h TEXT NOT NULL, PRIMARY KEY (day, h))");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS admin_fail (h TEXT PRIMARY KEY, n INTEGER NOT NULL, first INTEGER NOT NULL, until INTEGER NOT NULL)");
     });
   }
 
@@ -479,6 +485,12 @@ export class Stats extends DurableObject {
       const r = await flight;
       return { status: r.status, text: r.text, counts: { requests: 1, cache_hits: 1 } };
     }
+    // One budget for all viewers: past it, an older copy is served if there is one, otherwise the caller is told to retry.
+    if (!this.gridAllow(riot)) {
+      const counts = { requests: 1, grid_throttled: 1 };
+      if (hit && now - hit.exp < GRID_STALE_MS) return { status: hit.status, text: hit.text, counts, stale: true };
+      return { status: 429, text: JSON.stringify({ errors: [{ message: "Busy: too many requests to the data provider. Try again in a few seconds." }] }), counts };
+    }
     flight = this.gridFetch(key, upstream, apiKey, body);
     this.gridFlight.set(key, flight);
     let r;
@@ -487,6 +499,41 @@ export class Stats extends DurableObject {
     if (r.failed && hit && now - hit.exp < GRID_STALE_MS) return { status: hit.status, text: hit.text, counts, stale: true };
     return { status: r.status, text: r.text, counts };
   }
+  // Counts a real upstream call against the per-minute budget. False once the budget for this key is used up.
+  gridAllow(riot) {
+    const limit = Number(this.env.GRID_PER_MINUTE) || GRID_PER_MINUTE;
+    const calls = this.gridCalls[riot ? "r" : "g"];
+    const cutoff = Date.now() - 60_000;
+    while (calls.length && calls[0] <= cutoff) calls.shift();
+    if (calls.length >= limit) return false;
+    calls.push(Date.now());
+    return true;
+  }
+
+  // ---- admin lockout: a few wrong tokens from one visitor and they are locked out for a while ----
+  // h is a hash of the visitor's address (the address itself is never stored).
+  adminGate(h) {
+    const row = this.sql.exec("SELECT until FROM admin_fail WHERE h = ?", h).toArray()[0];
+    const left = row ? row.until - Date.now() : 0;
+    return left > 0 ? { locked: true, retry: Math.ceil(left / 1000), hadFails: true } : { locked: false, retry: 0, hadFails: !!row };
+  }
+
+  adminFailed(h) {
+    const now = Date.now();
+    const row = this.sql.exec("SELECT n, first, until FROM admin_fail WHERE h = ?", h).toArray()[0];
+    let n = 1, first = now;
+    if (row && now - row.first < ADMIN_FAIL_WINDOW_MS) { n = row.n + 1; first = row.first; }
+    const lock = n >= ADMIN_FAILS;
+    this.sql.exec("INSERT OR REPLACE INTO admin_fail (h, n, first, until) VALUES (?, ?, ?, ?)", h, lock ? 0 : n, first, lock ? now + ADMIN_LOCK_MS : 0);
+    this.sql.exec("DELETE FROM admin_fail WHERE until < ? AND first < ?", now, now - ADMIN_FAIL_WINDOW_MS);
+    this.add("admin_failed");
+    if (lock) this.add("admin_locked");
+    this.maybeFlush();
+    return { locked: lock, retry: lock ? Math.ceil(ADMIN_LOCK_MS / 1000) : 0 };
+  }
+
+  adminOk(h) { this.sql.exec("DELETE FROM admin_fail WHERE h = ?", h); }
+
   async gridFetch(key, upstream, apiKey, body) {
     let res;
     try {

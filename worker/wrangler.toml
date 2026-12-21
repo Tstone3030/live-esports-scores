@@ -20,6 +20,11 @@ OPENDOTA_CACHE_SECONDS = "15"
 CITO_DAILY_CAP = "8000"
 CITO_CACHE_SECONDS = "15"
 
+# Abuse limits (all optional; these are the defaults built into the Worker):
+#   GRID_PER_MINUTE = "18"        upstream GRID calls a minute for all viewers together (and the same again for Riot)
+#   RATE_LIMIT_PER_MINUTE = "240" requests a minute from one visitor (approximate; the admin routes allow 30)
+# Five wrong admin tokens from one visitor lock them out of /admin for 15 minutes.
+
 # Admin dashboard at /admin. The token is a secret:  npx wrangler secret put ADMIN_TOKEN
 
 # Usage counters, the shared OpenDota copy and the daily cap are kept in one SQLite-backed
