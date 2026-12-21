@@ -390,7 +390,7 @@ table.stats.box th, table.stats.box td { padding:5px 12px; }
 /* the extra width goes between the stat columns, not into the name column */
 table.stats.box th:not(:first-child), table.stats.box td:not(:first-child) { padding-left:22px; padding-right:22px; }
 /* A table with few stats: a fixed, modest width, with an empty last column taking the spare room so the stats stay by the names. */
-.detail:has(table.stats.box.narrow) { width:min(100%, 520px); min-width:0; }
+.detail:has(table.stats.box.narrow) { width:min(100%, 640px); min-width:0; }
 table.stats.box th.fill, table.stats.box td.fill { width:100%; padding:0; }
 
 .detail-sk { min-height:320px; margin-top:8px; }
