@@ -8,6 +8,7 @@
 // is flushed by an alarm. If the object is evicted mid-buffer, a few seconds of counts are lost.
 
 import { DurableObject } from "cloudflare:workers";
+import { ttlFor } from "./ttl.js";
 
 const FLUSH_MS = 30_000;
 const KEEP_DAYS = 31;
@@ -144,6 +145,9 @@ function trimScoreboard(sb) {
 
 const hourKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 13); // 2026-12-14T16
 const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10); // 2026-12-14
+
+const GRID_CACHE_MAX = 300; // shared GRID/Riot answers kept in memory
+const GRID_STALE_MS = 5 * 60_000; // an expired copy is served instead of an error for this long when GRID fails or rate-limits
 
 export class Stats extends DurableObject {
   constructor(ctx, env) {
@@ -451,6 +455,55 @@ export class Stats extends DurableObject {
   async citoExplore(path) { return this.ciGet(path, "cito_calls_explore"); }
 
   // A shared, time-limited copy of one list. fetchRows(text) -> body string.
+  // GRID / Riot GraphQL answers, shared by everyone. Kept in memory only (no storage writes): a restart
+  // just means one fresh call. Returns the body to send and the counters to record.
+  grid = new Map(); // key -> { status, text, exp }
+  gridFlight = new Map(); // key -> promise of the upstream call in progress
+  async gridProxy(upstream, apiKey, body, riot) {
+    const key = (riot ? "r|" : "g|") + upstream + "|" + body;
+    const now = Date.now();
+    const hit = this.grid.get(key);
+    if (hit && hit.exp > now) return { status: hit.status, text: hit.text, counts: { requests: 1, cache_hits: 1 } };
+    let flight = this.gridFlight.get(key);
+    if (flight) { // the same question is already on its way: wait for that answer
+      const r = await flight;
+      return { status: r.status, text: r.text, counts: { requests: 1, cache_hits: 1 } };
+    }
+    flight = this.gridFetch(key, upstream, apiKey, body);
+    this.gridFlight.set(key, flight);
+    let r;
+    try { r = await flight; } finally { this.gridFlight.delete(key); }
+    const counts = { requests: 1, [riot ? "riot_calls" : "grid_calls"]: 1, ...(r.failed ? { upstream_errors: 1 } : {}) };
+    if (r.failed && hit && now - hit.exp < GRID_STALE_MS) return { status: hit.status, text: hit.text, counts, stale: true };
+    return { status: r.status, text: r.text, counts };
+  }
+  async gridFetch(key, upstream, apiKey, body) {
+    let res;
+    try {
+      res = await fetch(upstream, { method: "POST", headers: { "Content-Type": "application/json", "x-api-key": apiKey }, body });
+    } catch {
+      return { status: 502, text: "Upstream request failed", failed: true };
+    }
+    const text = await res.text();
+    // Cache by how often the data can change. GraphQL errors arrive as HTTP 200, so never keep those.
+    let ttl = 0;
+    if (res.ok) {
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* not JSON: don't keep */ }
+      if (json && !json.errors) ttl = ttlFor(body, json);
+    }
+    if (ttl) {
+      this.grid.delete(key);
+      this.grid.set(key, { status: res.status, text, exp: Date.now() + ttl * 1000 });
+      if (this.grid.size > GRID_CACHE_MAX) {
+        const t = Date.now();
+        for (const [k, v] of this.grid) if (v.exp + GRID_STALE_MS < t) this.grid.delete(k);
+        while (this.grid.size > GRID_CACHE_MAX) this.grid.delete(this.grid.keys().next().value);
+      }
+    }
+    return { status: res.status, text, failed: !ttl };
+  }
+
   async ciList(key, path, ttlMs, staleMs, toBody) {
     const have = this.ci[key];
     if (have && Date.now() - have.at < ttlMs) { this.add("cache_hits"); return { status: 200, body: have.body }; }

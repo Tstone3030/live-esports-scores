@@ -23,19 +23,6 @@ const RIOT_PREFIX = "/riot";
 
 const MAX_BODY_BYTES = 20_000;
 
-// Cache lifetime in seconds, by query type.
-function ttlFor(body, json) {
-  if (/query\s+Titles\b/.test(body)) return 3600; // title list barely changes
-  if (json.data?.seriesState?.finished) return 3600; // finished series never change
-  if (/query\s+SeriesStates\b/.test(body)) { // several series in one request: cache long only if all are finished
-    const vals = Object.values(json.data ?? {});
-    return vals.length && vals.every((v) => v?.finished) ? 3600 : 60;
-  }
-  if (/query\s+SeriesList\b/.test(body)) return 60; // schedule
-  if (/query\s+SeriesDetail\b/.test(body)) return 30; // open match view
-  return 60; // live series state (list cards)
-}
-
 function cors(env, request) {
   const allowed = env.ALLOWED_ORIGIN || "*";
   const origin = request.headers.get("Origin");
@@ -236,48 +223,17 @@ export default {
       return new Response("Only queries allowed", { status: 400, headers });
     }
 
-    // Short edge cache keyed by path + body so many viewers share one upstream call.
-    const cache = caches.default;
-    const key = new Request(`${request.url}?b=${encodeURIComponent(body)}`, { method: "GET" });
-    const hit = await cache.match(key);
-    if (hit) {
-      track(env, ctx, request, { requests: 1, cache_hits: 1 });
-      const r = new Response(hit.body, hit);
-      Object.entries(headers).forEach(([k, v]) => r.headers.set(k, v));
-      return r;
-    }
-
-    let res;
+    // One shared copy per query inside the Stats Durable Object (the Cache API only works on custom
+    // domains, not workers.dev): many viewers share one upstream call, and identical requests that
+    // arrive together wait for the same call.
+    let r;
     try {
-      res = await fetch(upstream, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-api-key": apiKey },
-        body,
-      });
+      r = await statsStub(env).gridProxy(upstream, apiKey, body, riot);
     } catch {
-      track(env, ctx, request, { requests: 1, [riot ? "riot_calls" : "grid_calls"]: 1, upstream_errors: 1 });
+      track(env, ctx, request, { requests: 1, upstream_errors: 1 });
       return new Response("Upstream request failed", { status: 502, headers });
     }
-    // GRID rate-limits per key (20-40 requests/min by default), so cache by how often
-    // the data can change. GraphQL errors arrive as HTTP 200, so never cache those.
-    const text = await res.text();
-    let ttl = 0;
-    if (res.ok) {
-      let json = null;
-      try { json = JSON.parse(text); } catch { /* not JSON: don't cache */ }
-      if (json && !json.errors) ttl = ttlFor(body, json);
-    }
-    const out = new Response(text, {
-      status: res.status,
-      headers: { "Content-Type": "application/json", "Cache-Control": ttl ? `public, max-age=${ttl}` : "no-store" },
-    });
-    if (ttl) ctx.waitUntil(cache.put(key, out.clone()));
-    track(env, ctx, request, {
-      requests: 1,
-      [riot ? "riot_calls" : "grid_calls"]: 1,
-      ...(ttl ? {} : { upstream_errors: 1 }),
-    });
-    Object.entries(headers).forEach(([k, v]) => out.headers.set(k, v));
-    return out;
+    track(env, ctx, request, r.counts);
+    return new Response(r.text, { status: r.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
   },
 };

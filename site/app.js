@@ -1004,6 +1004,32 @@ function persistLive(force) {
     localStorage.setItem(LIVE_DETAIL_KEY, JSON.stringify(det));
   } catch { /* full or blocked: the stats just aren't kept across a refresh */ }
 }
+// The match list of each game is kept in this browser too, so opening the page or switching tabs shows the
+// last list at once while the fresh one loads. Only the schedule is saved; the stats come from the finished and
+// live copies above, and everything is replaced as soon as the new list arrives.
+const LIST_KEY = "listSnap.v1";
+const LIST_TTL_MS = 2 * 3600e3;
+function saveList(game, series) {
+  try {
+    const all = readStore(LIST_KEY);
+    all[game] = { at: Date.now(), series };
+    localStorage.setItem(LIST_KEY, JSON.stringify(all));
+  } catch { /* full or blocked: the list just isn't kept */ }
+}
+// Show the saved list for the current game. Returns true if there was one.
+function showSavedList() {
+  const v = readStore(LIST_KEY)[active];
+  if (!v || !Array.isArray(v.series) || !v.series.length || Date.now() - v.at > LIST_TTL_MS) return false;
+  const now = Date.now();
+  lastRows = v.series.map((s) => {
+    const st = finishedStates.get(s.id) ?? lastStates.get(s.id) ?? null;
+    return { s, st, k: statusOf(s, st, now) };
+  });
+  syncToolbar();
+  renderRows();
+  if (!selected) $("#updated").textContent = "Showing the list saved at " + new Date(v.at).toLocaleTimeString() + ", refreshing…";
+  return true;
+}
 const noFeed = new Map(); // series id -> when GRID last answered with no state at all (no data feed)
 const NO_FEED_RECHECK_MS = 5 * 60e3;
 // GRID sometimes answers with no state for a minute or two (typically between maps), so a series that is
@@ -1150,24 +1176,29 @@ async function fetchSeriesWindow(path, titleId, fromMs, toMs, depth = 0) {
 async function refresh() {
   if (selected) return refreshDetail();
   const list = $("#list");
+  const game = active; // the tab this refresh is for: the user may switch tabs while it is in flight
   try {
     const ids = await resolveTitles();
-    if (!ids[active]) {
+    if (active !== game) return;
+    if (!ids[game]) {
       list.replaceChildren(el("p", "error", "This GRID key can't see that title. Check your access tier."));
       return;
     }
     const now = Date.now();
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
-    const all = await fetchSeriesWindow(apiPath(active, "/central-data"), ids[active], midnight.getTime(), Math.ceil((now + 24 * 3600e3) / 600e3) * 600e3); // end rounded to 10 min so viewers share the Worker cache
+    const all = await fetchSeriesWindow(apiPath(game, "/central-data"), ids[game], midnight.getTime(), Math.ceil((now + 24 * 3600e3) / 600e3) * 600e3); // end rounded to 10 min so viewers share the Worker cache
     // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
     const series = all.filter((s) => s.type !== "LOOPFEED");
+    if (active !== game) return; // switched tabs while the list was loading: this list is for the other game
     const fetched = await loadStates(series, now);
     persistLive();
+    if (active !== game) return;
     const states = series.map((s) => finishedStates.get(s.id) ?? (fetched.has(s.id) ? fetched.get(s.id) : wantsFetch(s, now) ? lastStates.get(s.id) ?? null : null));
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
-    if (active === "dota2") window.ODFallback.consider(lastRows);
-    else if (active === "cs2" || active === "valorant") { window.Cito.consider(lastRows, active); window.Cito.poll(); }
+    saveList(game, series);
+    if (game === "dota2") window.ODFallback.consider(lastRows);
+    else if (game === "cs2" || game === "valorant") { window.Cito.consider(lastRows, game); window.Cito.poll(); }
     syncToolbar();
     renderRows();
     // A link to a match the list doesn't carry: give up after a few lists and show the list.
@@ -1193,6 +1224,7 @@ function setGame(g, run = true) {
   listFilter.tournament = "";
   syncToolbar();
   document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x.dataset.game === g));
+  showSavedList();
   if (run) start();
 }
 document.querySelectorAll("button[data-game]").forEach((b) =>
@@ -1212,6 +1244,7 @@ window.addEventListener("popstate", () => {
   setGame(d.game);
 });
 if (pendingDeep) setGame(pendingDeep.game, false); // opened from a match link: start on that game's tab
+else showSavedList();
 start();
 
 // Background tabs make no requests; catch up as soon as the tab is visible again.
