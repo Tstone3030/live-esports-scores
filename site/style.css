@@ -292,14 +292,14 @@ a.card:focus-visible { outline:2px solid var(--accent, #4f8cff); outline-offset:
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --fx-night:0; --fx-day:1; } }
 :root[data-theme="light"] { --fx-night:0; --fx-day:1; }
 :root[data-theme="dark"] { --fx-night:1; --fx-day:0; }
-body.home::before, body.home::after { content:""; position:fixed; inset:-12%; z-index:-1; pointer-events:none; transition:opacity .4s ease; will-change:transform; }
-body.home::before { opacity:var(--fx-night); animation:fx-aurora 38s ease-in-out infinite alternate;
+body.home::before, body.home::after, body.ms::before, body.ms::after { content:""; position:fixed; inset:-12%; z-index:-1; pointer-events:none; transition:opacity .4s ease; will-change:transform; }
+body.home::before, body.ms::before { opacity:var(--fx-night); animation:fx-aurora 38s ease-in-out infinite alternate;
   background: radial-gradient(55% 45% at 10% 8%, rgba(79,140,255,.40), transparent 72%), radial-gradient(48% 42% at 90% 14%, rgba(168,85,247,.32), transparent 72%), radial-gradient(55% 48% at 68% 96%, rgba(20,184,166,.28), transparent 72%); }
-body.home::after { opacity:var(--fx-day); animation:fx-streaks 46s ease-in-out infinite alternate;
+body.home::after, body.ms::after { opacity:var(--fx-day); animation:fx-streaks 46s ease-in-out infinite alternate;
   background: radial-gradient(55% 45% at 4% 4%, rgba(255,77,79,.14), transparent 72%), radial-gradient(60% 50% at 96% 96%, rgba(79,140,255,.26), transparent 72%), repeating-linear-gradient(115deg, transparent 0 46px, rgba(40,70,160,.08) 46px 47px); }
 @keyframes fx-aurora { 0% { transform:translate3d(-2%,-1%,0) scale(1); } 50% { transform:translate3d(2.5%,1.5%,0) scale(1.05); } 100% { transform:translate3d(-1%,3%,0) scale(1.02); } }
 @keyframes fx-streaks { 0% { transform:translate3d(-2%,-1%,0); } 100% { transform:translate3d(2%,1.5%,0); } }
-@media (prefers-reduced-motion: reduce) { body.home::before, body.home::after { animation:none; } }
+@media (prefers-reduced-motion: reduce) { body.home::before, body.home::after, body.ms::before, body.ms::after { animation:none !important; } }
 /* Let the background show through the bars and cards a little, and make a live match glow. */
 body.home .topnav { background:color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter:blur(12px) saturate(1.3); }
 body.home .games { background:color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter:blur(10px); }
@@ -347,3 +347,28 @@ body.home .card .team .logo.mono { font-size:13px; }
   body.home .cards .card.is-live, body.home .card .team .d.flash, .sk i, #list.enter .cards .card { animation:none; }
   body.home .card .team .d.flash { background:var(--live); color:#fff; }
 }
+
+/* ---- Multi-Stream: same background and surfaces as the scores page ----
+   The background is only drawn behind the empty state and the gaps between tiles, so it stands still while
+   streams are playing (no point animating under live video); with no streams it drifts like the scores page. */
+body.ms { --line:color-mix(in srgb, var(--muted) 28%, transparent); }
+body.ms::before, body.ms::after { animation:none; }
+body.ms:has(.streams.is-empty)::before { animation:fx-aurora 38s ease-in-out infinite alternate; }
+body.ms:has(.streams.is-empty)::after { animation:fx-streaks 46s ease-in-out infinite alternate; }
+body.ms .rail { background:color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter:blur(12px) saturate(1.3); border-right-color:var(--line); }
+body.ms .rail-nav a { border-radius:10px; transition:color .12s ease, background .12s ease; }
+body.ms .rail-nav a.on { background:color-mix(in srgb, var(--bg) 80%, transparent); }
+body.ms .rail-btn { border-color:var(--line); border-radius:10px; transition:border-color .12s ease, transform .12s ease; }
+body.ms .rail-btn:hover { border-color:var(--accent); transform:translateY(-1px); }
+body.ms .rail-btn.primary { box-shadow:0 2px 12px color-mix(in srgb, var(--accent) 40%, transparent); }
+body.ms .preset { border-color:var(--line); border-radius:8px; }
+body.ms .preset.on { border-color:var(--accent); }
+body.ms .tile { border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 22px rgba(0,0,0,.22); background:color-mix(in srgb, var(--card) 88%, transparent); }
+body.ms .ms-empty { max-width:380px; padding:22px 28px; border:1px solid var(--line); border-radius:14px; background:color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter:blur(10px); line-height:1.5; }
+body.ms .toast { border-color:var(--line); border-radius:12px; }
+body.ms #add-dialog { border:1px solid var(--line); border-radius:16px; box-shadow:0 18px 60px rgba(0,0,0,.45); }
+body.ms #add-dialog::backdrop { background:rgba(6,8,16,.55); backdrop-filter:blur(4px); }
+@media (max-width:800px) { body.ms .rail { border-bottom-color:var(--line); } }
+/* With no streams the message sits in the middle of the page (the stream grid's columns used to push it left). */
+body.ms .streams.is-empty { grid-template-columns:1fr !important; grid-template-rows:1fr !important; grid-template-areas:none !important; }
+body.ms .streams.is-empty .ms-empty { grid-area:auto !important; justify-self:center; align-self:center; }
