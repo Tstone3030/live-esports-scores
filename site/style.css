@@ -279,3 +279,6 @@ body.home .card.is-scheduled .team .score { display:none; }
 
 /* TEMPORARY: OpenDota coverage status line; remove at launch. */
 .od-status { margin-top:8px; font-size:.72rem; color:var(--muted); }
+
+a.card { color:inherit; text-decoration:none; display:block; }
+a.card:focus-visible { outline:2px solid var(--accent, #4f8cff); outline-offset:2px; }

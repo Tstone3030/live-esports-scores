@@ -109,8 +109,19 @@ function startLabel(ts, now) {
   return `Scheduled · ${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
 }
 
+// Every match has its own address, so a card is a real link: right-click or ctrl-click opens it in a new tab.
+const matchHash = (game, series) => "#/" + game + "/" + encodeURIComponent(series.id);
+const parseHash = () => {
+  const m = /^#\/(dota2|cs2|valorant)\/(.+)$/.exec(location.hash);
+  if (!m) return null;
+  try { return { game: m[1], id: decodeURIComponent(m[2]) }; } catch { return null; }
+};
+const listUrl = () => location.pathname + location.search;
+
 function card(series, state, onOpen, pending = false) {
-  const c = el("article", "card");
+  const openable = !!onOpen && !!(state?.started || state?.finished);
+  const c = el(openable ? "a" : "article", "card");
+  if (openable) c.href = matchHash(active, series);
   const finished = !!state?.finished;
   const live = !finished && !!state?.started;
   c.classList.add(finished ? "is-final" : live ? "is-live" : "is-scheduled");
@@ -166,17 +177,14 @@ function card(series, state, onOpen, pending = false) {
   if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
   foot.append(s);
 
-  if (onOpen && (state?.started || state?.finished)) {
+  if (openable) {
     c.classList.add("clickable");
-    c.tabIndex = 0;
-    c.setAttribute("role", "button");
     foot.append(el("span", "hint", "Player stats →"));
-    c.addEventListener("click", () => onOpen(series));
-    c.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        onOpen(series);
-      }
+    // A plain click opens the match in this page; ctrl/cmd/shift/middle click and the context menu are left to the browser.
+    c.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      onOpen(series);
     });
   }
   c.append(foot);
@@ -310,9 +318,21 @@ function withTotals(st) {
 // Rows on screen. The Valorant list also carries matches only Cito lists.
 const viewRows = () => (active === "valorant" ? lastRows.concat(window.Cito.extraRows(lastRows)) : lastRows);
 
+// A match opened from its address (a new tab, a bookmark, Back/Forward): opens once the list has it.
+let pendingDeep = parseHash(), deepTries = 0;
+function tryDeep() {
+  if (!pendingDeep || selected) return false;
+  const row = viewRows().find((r) => r.s.id === pendingDeep.id);
+  if (!row) return false;
+  pendingDeep = null;
+  openDetail(row.s, false);
+  return true;
+}
+
 function renderRows() {
   const list = $("#list");
   if (selected) return;
+  if (tryDeep()) return;
   if (!viewRows().length) {
     list.replaceChildren(el("p", "empty", "No series today."));
     return;
@@ -856,15 +876,17 @@ async function refreshDetail() {
   }
 }
 
-function openDetail(series) {
+function openDetail(series, push = true) {
   selected = { series, game: active, view: "total" };
+  if (push && location.hash !== matchHash(active, series)) history.pushState(null, "", matchHash(active, series));
   seenCounts.delete(series.id); // start fresh so reopening a match never rings for what was missed
   syncToolbar();
   start();
 }
 
-function closeDetail() {
+function closeDetail(fromHistory) {
   selected = null;
+  if (fromHistory !== true && parseHash()) history.pushState(null, "", listUrl());
   syncToolbar();
   renderRows();
   start();
@@ -1148,6 +1170,8 @@ async function refresh() {
     else if (active === "cs2" || active === "valorant") { window.Cito.consider(lastRows, active); window.Cito.poll(); }
     syncToolbar();
     renderRows();
+    // A link to a match the list doesn't carry: give up after a few lists and show the list.
+    if (pendingDeep && !selected && ++deepTries >= 4) { pendingDeep = null; if (parseHash()) history.replaceState(null, "", listUrl()); }
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     // Keep the cards already on screen; the next poll retries.
@@ -1162,17 +1186,32 @@ function start() {
   timer = setInterval(() => { if (!document.hidden) refresh(); }, selected ? (selected.game === "valorant" ? VALORANT_DETAIL_POLL_MS : DETAIL_POLL_MS) : POLL_MS);
 }
 
+function setGame(g, run = true) {
+  active = g;
+  selected = null;
+  lastRows = [];
+  listFilter.tournament = "";
+  syncToolbar();
+  document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x.dataset.game === g));
+  if (run) start();
+}
 document.querySelectorAll("button[data-game]").forEach((b) =>
   b.addEventListener("click", () => {
-    active = b.dataset.game;
-    selected = null;
-    lastRows = [];
-    listFilter.tournament = "";
-    syncToolbar();
-    document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x === b));
-    start();
+    pendingDeep = null;
+    if (parseHash()) history.pushState(null, "", listUrl());
+    setGame(b.dataset.game);
   })
 );
+// Back/Forward between the list and a match.
+window.addEventListener("popstate", () => {
+  const d = parseHash();
+  if (!d) { pendingDeep = null; if (selected) closeDetail(true); return; }
+  if (selected && selected.series.id === d.id) return;
+  pendingDeep = d;
+  deepTries = 0;
+  setGame(d.game);
+});
+if (pendingDeep) setGame(pendingDeep.game, false); // opened from a match link: start on that game's tab
 start();
 
 // Background tabs make no requests; catch up as soon as the tab is visible again.
