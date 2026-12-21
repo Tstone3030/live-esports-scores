@@ -292,7 +292,7 @@ a.card:focus-visible { outline:2px solid var(--accent, #4f8cff); outline-offset:
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --fx-night:0; --fx-day:1; } }
 :root[data-theme="light"] { --fx-night:0; --fx-day:1; }
 :root[data-theme="dark"] { --fx-night:1; --fx-day:0; }
-body.home::before, body.home::after, body.ms::before, body.ms::after { content:""; position:fixed; inset:-12%; z-index:-1; pointer-events:none; transition:opacity .4s ease; will-change:transform; }
+body.home::before, body.home::after, body.ms::before, body.ms::after { content:""; position:fixed; inset:-12%; z-index:-1; pointer-events:none; transition:opacity .4s ease; }
 body.home::before, body.ms::before { opacity:var(--fx-night); animation:fx-aurora 38s ease-in-out infinite alternate;
   background: radial-gradient(55% 45% at 10% 8%, rgba(79,140,255,.40), transparent 72%), radial-gradient(48% 42% at 90% 14%, rgba(168,85,247,.32), transparent 72%), radial-gradient(55% 48% at 68% 96%, rgba(20,184,166,.28), transparent 72%); }
 body.home::after, body.ms::after { opacity:var(--fx-day); animation:fx-streaks 46s ease-in-out infinite alternate;
@@ -380,9 +380,11 @@ body.ms .streams.is-empty .ms-empty { grid-area:auto !important; justify-self:ce
 
 /* Boxscore: the table is only as wide as its columns, so a player's name sits right next to their numbers instead of
    a screen-width away. The match view shrinks to fit it (the header and tabs fit inside, with a sensible minimum). */
-.detail { width:fit-content; min-width:min(100%, 520px); max-width:min(100%, 1080px); }
+.detail { width:fit-content; min-width:min(100%, 660px); max-width:min(100%, 1080px); }
 .detail .stats-note { width:0; min-width:100%; } /* a long note wraps to the table's width instead of stretching it */
 table.stats.box { width:auto; min-width:100%; }
 table.stats.box .num, table.stats.box td.txt:not(:first-child), table.stats.box th.txt:not(:first-child) { width:auto; } /* the 1% shrink trick only works in a full-width table */
 table.stats.box td.txt:first-child, table.stats.box th.txt:first-child { min-width:10em; padding-right:20px; }
 table.stats.box th, table.stats.box td { padding:5px 12px; }
+
+.detail-sk { min-height:320px; margin-top:8px; }

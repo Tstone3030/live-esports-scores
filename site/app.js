@@ -969,6 +969,21 @@ function openDetail(series, push = true) {
   if (push && location.hash !== matchHash(active, series)) history.pushState(null, "", matchHash(active, series));
   seenCounts.delete(series.id); // start fresh so reopening a match never rings for what was missed
   syncToolbar();
+  // Clear the list straight away: until the match's stats arrive, the old list must not stay on screen under the new page.
+  clearTimeout(loadingTimer);
+  const list = $("#list");
+  list.replaceChildren();
+  window.scrollTo(0, 0);
+  loadingTimer = setTimeout(() => {
+    if (!selected || list.children.length) return;
+    const back = el("button", "back", "← Back to matches");
+    back.addEventListener("click", closeDetail);
+    const box = el("div", "detail");
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-label", "Loading the match");
+    box.append(back, el("div", "sk detail-sk"));
+    list.replaceChildren(box);
+  }, 300);
   start();
 }
 
