@@ -643,7 +643,7 @@ function boxscore(game, view, teams, series) {
   const cls = headers.map((h) => (TEXT_COLS.has(h) ? "txt" : "num"));
   // A table with only a few stats (a Dota 2 series total, say) gets an empty last column that soaks up the spare width:
   // the stats stay next to the names while the row backgrounds still run to the edge.
-  const narrow = headers.length <= 6;
+  const narrow = game === "dota2" && headers.length <= 6;
   const tbl = el("table", "stats box" + (narrow ? " narrow" : ""));
   const head = el("tr");
   headers.forEach((h, i) => head.append(el("th", cls[i], h)));
@@ -882,7 +882,7 @@ function scoreboard(st, series) {
 
 function renderDetail(st) {
   const { game, view } = selected;
-  const wrap = el("section", "detail");
+  const wrap = el("section", "detail" + (game === "dota2" ? "" : " wide")); // CS2 / Valorant keep one width on every tab
 
   const back = el("button", "back", "← Back to matches");
   back.addEventListener("click", closeDetail);
