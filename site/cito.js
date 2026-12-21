@@ -344,8 +344,22 @@
       });
       return Array.from(acc.values());
     });
+    // No map has stats yet (the first map is still being played): list the live map's roster with dashes
+    // instead of an empty table.
+    var rosterTotal = false;
+    totals = totals.map(function (t, ti) {
+      if (t.length) return t;
+      for (var gi = games.length - 1; gi >= 0; gi--) {
+        var ps = (games[gi].teams[ti] || {}).players || [];
+        if (ps.length) {
+          rosterTotal = true;
+          return ps.map(function (p) { return { id: p.id, name: p.name, character: p.character, kills: null, deaths: null, killAssistsGiven: null, damageDealt: null, fromCito: true }; });
+        }
+      }
+      return t;
+    });
     return {
-      valid: true, started: true, finished: final, updatedAt: m.at, format: m.bo, source: "cito", games: games,
+      valid: true, started: true, finished: final, updatedAt: m.at, format: m.bo, source: "cito", citoRosterTotal: rosterTotal, games: games,
       teams: [
         { id: m.t1, name: m.t1, score: m.s1, won: final && m.s1 > m.s2, players: totals[0] },
         { id: m.t2, name: m.t2, score: m.s2, won: final && m.s2 > m.s1, players: totals[1] },
