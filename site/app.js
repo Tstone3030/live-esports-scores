@@ -641,11 +641,13 @@ function boxscore(game, view, teams, series) {
   const data = (teams ?? []).map((t) => ({ t, d: teamData(game, view, t.players) }));
   const headers = data[0]?.d.headers ?? [];
   const cls = headers.map((h) => (TEXT_COLS.has(h) ? "txt" : "num"));
-  // A table with only a few stats (a Dota 2 series total, say) keeps its natural width, so K / D / A sit next to the
-  // names instead of being stretched to the far edge.
-  const tbl = el("table", "stats box" + (headers.length <= 6 ? " narrow" : ""));
+  // A table with only a few stats (a Dota 2 series total, say) gets an empty last column that soaks up the spare width:
+  // the stats stay next to the names while the row backgrounds still run to the edge.
+  const narrow = headers.length <= 6;
+  const tbl = el("table", "stats box" + (narrow ? " narrow" : ""));
   const head = el("tr");
   headers.forEach((h, i) => head.append(el("th", cls[i], h)));
+  if (narrow) head.append(el("th", "fill"));
   const thead = el("thead");
   thead.append(head);
   tbl.append(thead);
@@ -653,7 +655,7 @@ function boxscore(game, view, teams, series) {
     const body = el("tbody", "team-" + (ti % 2 ? "b" : "a") + (t.won ? " won" : ""));
     const tr = el("tr", "team-row");
     const td = el("td");
-    td.colSpan = headers.length;
+    td.colSpan = headers.length + (narrow ? 1 : 0);
     const line = el("div", "team-line");
     line.append(teamLabel(series, t));
     if (t.score != null) line.append(el("span", "team-score", String(t.score)));
@@ -663,6 +665,7 @@ function boxscore(game, view, teams, series) {
     d.rows.forEach((r) => {
       const row = el("tr");
       r.forEach((c, i) => row.append(el("td", cls[i], fmt(c))));
+      if (narrow) row.append(el("td", "fill"));
       body.append(row);
     });
     tbl.append(body);
