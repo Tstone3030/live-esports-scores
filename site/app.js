@@ -641,7 +641,9 @@ function boxscore(game, view, teams, series) {
   const data = (teams ?? []).map((t) => ({ t, d: teamData(game, view, t.players) }));
   const headers = data[0]?.d.headers ?? [];
   const cls = headers.map((h) => (TEXT_COLS.has(h) ? "txt" : "num"));
-  const tbl = el("table", "stats box");
+  // A table with only a few stats (a Dota 2 series total, say) keeps its natural width, so K / D / A sit next to the
+  // names instead of being stretched to the far edge.
+  const tbl = el("table", "stats box" + (headers.length <= 6 ? " narrow" : ""));
   const head = el("tr");
   headers.forEach((h, i) => head.append(el("th", cls[i], h)));
   const thead = el("thead");
