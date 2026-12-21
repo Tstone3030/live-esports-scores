@@ -415,7 +415,7 @@ export class Stats extends DurableObject {
   }
 
   // One counted, capped Cito GET. { ok, text } or { ok: false, status, error }.
-  async ciGet(path) {
+  async ciGet(path, kind) {
     const cap = Number(this.env.CITO_DAILY_CAP) || CITO_DEFAULT_CAP;
     if (Date.now() < this.ciBackoffUntil) return { ok: false, status: 503, error: "Cito is backing off" };
     if (this.citoUsedToday() >= cap) {
@@ -426,7 +426,7 @@ export class Stats extends DurableObject {
     this.upsert(hourKey(), "cito_calls", 1); // straight to SQLite so the cap holds across evictions
     this.ciUsed.n += 1;
     // What the call was for, so the dashboard can show where the credits go.
-    this.add(/\/scoreboard$/.test(path) ? "cito_calls_snap" : /\/live(\?|$)/.test(path) ? "cito_calls_live" : /\/past\?/.test(path) ? "cito_calls_past" : "cito_calls_detail");
+    this.add(kind ?? (/\/scoreboard$/.test(path) ? "cito_calls_snap" : /\/live(\?|$)/.test(path) ? "cito_calls_live" : /\/past\?/.test(path) ? "cito_calls_past" : "cito_calls_detail"));
     try {
       const base = this.env.CITO_BASE || "https://api.citoapi.com/api/v1";
       const res = await fetch(base + path, { headers: { "x-api-key": this.env.CITO_API_KEY } });
@@ -445,6 +445,9 @@ export class Stats extends DurableObject {
       return { ok: false, status: 502, error: "Cito request failed" };
     }
   }
+
+  // One read-only call from the admin Cito explorer.
+  async citoExplore(path) { return this.ciGet(path, "cito_calls_explore"); }
 
   // A shared, time-limited copy of one list. fetchRows(text) -> body string.
   async ciList(key, path, ttlMs, staleMs, toBody) {

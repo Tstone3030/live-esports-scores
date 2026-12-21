@@ -43,7 +43,7 @@ function cors(env, request) {
   return {
     "Access-Control-Allow-Origin": ok ? (allowed === "*" ? "*" : origin) : "null",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Expose-Headers": "X-Data-Note",
     "Vary": "Origin",
   };
@@ -85,6 +85,11 @@ async function tokenOk(env, request) {
   return diff === 0;
 }
 
+// The Cito explorer (admin only): read-only GETs for the games the site uses. Anything about the account
+// itself (webhooks, keys, billing) is refused, and every call counts against the same daily cap.
+const EXPLORE_OK = /^\/(cs2|valorant|dota2|lol|cod)\/[A-Za-z0-9._~\-/%:,=&?+]*$/;
+const EXPLORE_NO = /webhook|\/keys?\b|billing|account|\.\.|\/\//i;
+
 const NO_STORE = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
 
 export default {
@@ -106,6 +111,19 @@ export default {
       if (!env.STATS) return new Response("Stats storage is not configured", { status: 503, headers: NO_STORE });
       const snap = await statsStub(env).snapshot();
       return new Response(JSON.stringify(snap), { headers: { "Content-Type": "application/json", ...NO_STORE } });
+    }
+
+    if (request.method === "GET" && url.pathname === "/admin/cito") {
+      const hdr = { ...headers, "Content-Type": "application/json", ...NO_STORE };
+      const err = (status, error) => new Response(JSON.stringify({ error }), { status, headers: hdr });
+      const ok = await tokenOk(env, request);
+      if (ok === null) return err(503, "ADMIN_TOKEN is not set on the Worker");
+      if (!ok) return err(401, "Unauthorized");
+      if (!env.CITO_API_KEY || !env.STATS) return err(503, "Cito is not configured on the Worker");
+      const path = url.searchParams.get("path") ?? "";
+      if (path.length > 400 || !EXPLORE_OK.test(path) || EXPLORE_NO.test(path)) return err(400, "That path isn't allowed. Use a /cs2, /valorant, /dota2, /lol or /cod path.");
+      const r = await statsStub(env).citoExplore(path);
+      return new Response(r.ok ? r.text : JSON.stringify({ error: r.error }), { status: r.ok ? 200 : r.status, headers: hdr });
     }
 
     // ---- OpenDota: the live feed (one shared copy for every viewer), plus recent pro matches,

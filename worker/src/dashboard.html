@@ -149,7 +149,7 @@
       .catch(function () { showLogin("Couldn't reach the Worker."); });
   }
 
-  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
+  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "cito_calls_explore", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
   function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
   function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
   function fmt(n) { return Number(n || 0).toLocaleString(); }
@@ -197,8 +197,8 @@
       card("Rejected", fmt(tot.hook_rejected), "bad signature, stale, or Worker not set up") +
       card("Test / repeated", fmt(tot.hook_tests) + " / " + fmt(tot.hook_dupes), "test deliveries and Cito retries");
     var html = "";
-    html += "<h3>Cito calls by purpose</h3><div class=\"scroll\"><table><thead><tr><th>Live feeds</th><th>End-of-map snapshots</th><th>Recent-match lists</th><th>Match details</th><th>Total</th></tr></thead><tbody><tr><td>" +
-      fmt(tot.cito_calls_live) + "</td><td>" + fmt(tot.cito_calls_snap) + "</td><td>" + fmt(tot.cito_calls_past) + "</td><td>" + fmt(tot.cito_calls_detail) + "</td><td>" + fmt(tot.cito_calls) + "</td></tr></tbody></table></div>";
+    html += "<h3>Cito calls by purpose</h3><div class=\"scroll\"><table><thead><tr><th>Live feeds</th><th>End-of-map snapshots</th><th>Recent-match lists</th><th>Match details</th><th>Explorer</th><th>Total</th></tr></thead><tbody><tr><td>" +
+      fmt(tot.cito_calls_live) + "</td><td>" + fmt(tot.cito_calls_snap) + "</td><td>" + fmt(tot.cito_calls_past) + "</td><td>" + fmt(tot.cito_calls_detail) + "</td><td>" + fmt(tot.cito_calls_explore) + "</td><td>" + fmt(tot.cito_calls) + "</td></tr></tbody></table></div>";
     html += "<h3>Recent deliveries</h3>";
     if (!log.length) html += '<p class="note">No deliveries yet.</p>';
     else html += '<div class="scroll"><table class="left"><thead><tr><th>When</th><th>Event</th><th>Match</th><th>Round</th><th>Result</th></tr></thead><tbody>' + log.slice(0, 30).map(function (e) {
@@ -274,7 +274,7 @@
       card("GRID calls", fmt(tot.grid_calls)) +
       card("Riot calls", fmt(tot.riot_calls)) +
       card("OpenDota calls", fmt(tot.opendota_calls), "about $" + (tot.opendota_calls * 0.0001).toFixed(2) + " at $0.01 per 100") +
-      card("Cito calls", fmt(tot.cito_calls), fmt(tot.cito_calls_live) + " live · " + fmt(tot.cito_calls_snap) + " snapshots · " + fmt(tot.cito_calls_past + tot.cito_calls_detail) + " other") +
+      card("Cito calls", fmt(tot.cito_calls), fmt(tot.cito_calls_live) + " live · " + fmt(tot.cito_calls_snap) + " snapshots · " + fmt(tot.cito_calls_past + tot.cito_calls_detail + tot.cito_calls_explore) + " other") +
       card("Cito webhooks", fmt(tot.cito_webhooks), "signed deliveries received") +
       card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
       card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "");
