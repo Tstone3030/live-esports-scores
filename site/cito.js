@@ -33,6 +33,17 @@
   var snapKept = {}; // cs2 match id -> end-of-map snapshots from the Worker (kept in memory only, they are replaced by indexed stats)
   var cs2Live = [], valLive = [], cs2Past = [], valPast = [], valUp = [];
   var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0, valUpAt = 0;
+  // Valorant's finished and upcoming lists are kept between visits, so the tab can show them at once. The times stay 0,
+  // so the first poll still fetches fresh lists straight away; the live feed is never kept (it is only good for seconds).
+  var K_LISTS = "citoLists.v1", LISTS_TTL = 2 * 3600e3;
+  (function restoreLists() {
+    var v = load(K_LISTS);
+    if (v && v.at && Date.now() - v.at < LISTS_TTL) {
+      if (Array.isArray(v.valPast)) valPast = v.valPast;
+      if (Array.isArray(v.valUp)) valUp = v.valUp;
+    }
+  })();
+  function saveLists() { save(K_LISTS, { at: Date.now(), valPast: valPast, valUp: valUp }); }
   var logos = { cs2: {}, valorant: {} }; // team name -> logo URL, learned from Cito's lists
   var retryAt = new Map();
   var polling = false; // the live poll is running
@@ -438,7 +449,9 @@
     else if (kind === "valup") { valUp = r.json; valUpAt = Date.now(); }
     else { valPast = r.json; valPastAt = Date.now(); }
     learnLogos(kind.slice(0, 3) === "cs2" ? "cs2" : "valorant", r.json);
-    return sig(r.json) !== before;
+    var changed = sig(r.json) !== before;
+    if (changed && (kind === "valpast" || kind === "valup")) saveLists();
+    return changed;
   }
 
   // The live feed of the game being watched (and Valorant's finished list), on a timer.
@@ -450,15 +463,22 @@
     try {
       if (w === "cs2") changed = await refreshList("/cito/cs2/live", "cs2live");
       else {
-        changed = await refreshList("/cito/valorant/live", "vallive");
+        // The live feed, the finished list and the schedule are asked for together, not one after another.
+        var jobs = [refreshList("/cito/valorant/live", "vallive")];
         if (Date.now() - valPastAt > PAST_REFRESH_MS && !(retryAt.get("valpast") > Date.now())) {
-          if (await refreshList("/cito/valorant/past", "valpast")) changed = true;
-          else if (!valPastAt) retryAt.set("valpast", Date.now() + RETRY_MS);
+          jobs.push(refreshList("/cito/valorant/past", "valpast").then(function (c) {
+            if (!c && !valPastAt) retryAt.set("valpast", Date.now() + RETRY_MS);
+            return c;
+          }));
         }
         if (Date.now() - valUpAt > UPCOMING_REFRESH_MS && !(retryAt.get("valup") > Date.now())) {
-          if (await refreshList("/cito/valorant/upcoming", "valup")) changed = true;
-          else if (!valUpAt) retryAt.set("valup", Date.now() + RETRY_MS);
+          jobs.push(refreshList("/cito/valorant/upcoming", "valup").then(function (c) {
+            if (!c && !valUpAt) retryAt.set("valup", Date.now() + RETRY_MS);
+            return c;
+          }));
         }
+        var results = await Promise.all(jobs.map(function (j) { return j.catch(function () { return false; }); }));
+        changed = results.some(Boolean);
         // Finished Valorant matches the Worker kept player lines for: fetch each once.
         for (var m of valPast.slice(0, 40)) {
           if (valKept[m.id] || !/^completed$/i.test(m.status || "") || retryAt.get(m.id) > Date.now()) continue;

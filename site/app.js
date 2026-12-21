@@ -361,7 +361,32 @@ function tryDeep() {
   return true;
 }
 
-let enterNext = true, enterTimer = 0;
+let enterNext = true, enterTimer = 0, loadingTimer = 0;
+const gridReady = new Set(); // games whose GRID list has arrived this visit (Cito rows wait for it so they are not shown twice)
+
+// Nothing on screen for the first moments of a load, then the placeholders: a load that takes a blink shows neither.
+function showLoading() {
+  clearTimeout(loadingTimer);
+  const list = $("#list");
+  list.replaceChildren();
+  loadingTimer = setTimeout(() => {
+    if (!selected && !list.children.length) list.replaceChildren(skeleton());
+  }, 300);
+}
+
+// A saved list (GRID's, or Cito's own Valorant matches kept from last time) shows at once and is refreshed behind it.
+function showCachedOrLoading() {
+  if (showSavedList()) { enterNext = false; return; }
+  if (active === "valorant" && window.Cito.extraRows([]).length) {
+    lastRows = [];
+    enterNext = false;
+    syncToolbar();
+    renderRows();
+    return;
+  }
+  enterNext = true;
+  showLoading();
+}
 
 // Grey placeholder cards shown while a list loads for the first time.
 function skeleton() {
@@ -381,6 +406,7 @@ function skeleton() {
 }
 
 function renderRows() {
+  clearTimeout(loadingTimer);
   const list = $("#list");
   if (selected) return;
   if (tryDeep()) return;
@@ -1239,6 +1265,7 @@ async function refresh() {
   if (selected) return refreshDetail();
   const list = $("#list");
   const game = active; // the tab this refresh is for: the user may switch tabs while it is in flight
+  if (game === "valorant") window.Cito.poll(); // Cito's lists load alongside GRID's, not after it
   try {
     const ids = await resolveTitles();
     if (active !== game) return;
@@ -1258,6 +1285,7 @@ async function refresh() {
     if (active !== game) return;
     const states = series.map((s) => finishedStates.get(s.id) ?? (fetched.has(s.id) ? fetched.get(s.id) : wantsFetch(s, now) ? lastStates.get(s.id) ?? null : null));
     lastRows = series.map((s, i) => ({ s, st: states[i], k: statusOf(s, states[i], now) }));
+    gridReady.add(game);
     saveList(game, series);
     if (game === "dota2") window.ODFallback.consider(lastRows);
     else if (game === "cs2" || game === "valorant") { window.Cito.consider(lastRows, game); window.Cito.poll(); }
@@ -1268,6 +1296,7 @@ async function refresh() {
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
     // Keep the cards already on screen; the next poll retries.
+    gridReady.add(game);
     if (list.querySelector(".card")) $("#updated").textContent = "Update failed, retrying… (last good data shown)";
     else list.replaceChildren(el("p", "error", "Couldn't load scores: " + err.message));
   }
@@ -1286,9 +1315,9 @@ function setGame(g, run = true) {
   listFilter.tournament = "";
   syncToolbar();
   document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x.dataset.game === g));
-  enterNext = true;
   quietUntil = Date.now() + 8000;
-  if (!showSavedList()) $("#list").replaceChildren(skeleton());
+  gridReady.delete(g);
+  showCachedOrLoading();
   if (run) start();
 }
 document.querySelectorAll("button[data-game]").forEach((b) =>
@@ -1308,7 +1337,7 @@ window.addEventListener("popstate", () => {
   setGame(d.game);
 });
 if (pendingDeep) setGame(pendingDeep.game, false); // opened from a match link: start on that game's tab
-else showSavedList();
+else showCachedOrLoading();
 start();
 
 // Background tabs make no requests; catch up as soon as the tab is visible again.
@@ -1368,6 +1397,7 @@ window.Cito.onChange = () => {
     if (selected.series.cito) lastDetail.set(selected.series.id, { st: base, at: new Date() });
     checkSounds(selected.series.id, shown, selected.game);
     $("#list").replaceChildren(renderDetail(shown));
-  } else if (active === "cs2" || active === "valorant") renderRows();
+  } else if (active === "valorant" && !gridReady.has("valorant") && !lastRows.length) return; // wait for GRID's list so no match shows twice
+  else if (active === "cs2" || active === "valorant") renderRows();
 };
 window.Cito.start();

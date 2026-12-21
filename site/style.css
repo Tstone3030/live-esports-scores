@@ -372,3 +372,8 @@ body.ms #add-dialog::backdrop { background:rgba(6,8,16,.55); backdrop-filter:blu
 /* With no streams the message sits in the middle of the page (the stream grid's columns used to push it left). */
 body.ms .streams.is-empty { grid-template-columns:1fr !important; grid-template-rows:1fr !important; grid-template-areas:none !important; }
 body.ms .streams.is-empty .ms-empty { grid-area:auto !important; justify-self:center; align-self:center; }
+
+/* Loading placeholders fade in instead of popping, so a load that is over in a moment does not flash. */
+.group[role="status"] { animation:sk-in .3s ease both; }
+@keyframes sk-in { from { opacity:0; } to { opacity:1; } }
+@media (prefers-reduced-motion: reduce) { .group[role="status"] { animation:none; } }
