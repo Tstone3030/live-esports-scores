@@ -153,7 +153,7 @@ export default {
     // ---- Cito (CS2 and Valorant): live feeds, recent-match lists, finished-map stats. Same
     // pattern as OpenDota: one shared trimmed copy, its own daily call cap. ----
     const ci = request.method === "GET"
-      ? /^\/cito\/(cs2\/live|valorant\/live|cs2\/past|valorant\/past|cs2\/maps\/(cs2-match-\d{1,10})|valorant\/match\/(val-match-\d{1,10})|cs2\/snapshot\/(cs2-match-\d{1,10}))$/.exec(url.pathname)
+      ? /^\/cito\/(cs2\/live|valorant\/live|cs2\/past|valorant\/past|valorant\/upcoming|cs2\/maps\/(cs2-match-\d{1,10})|valorant\/match\/(val-match-\d{1,10})|cs2\/snapshot\/(cs2-match-\d{1,10}))$/.exec(url.pathname)
       : null;
     if (ci) {
       const origin = request.headers.get("Origin");
@@ -173,6 +173,7 @@ export default {
         : what === "valorant/live" ? await stub.citoLive("valorant")
         : what === "cs2/past" ? await stub.citoData("cs2past")
         : what === "valorant/past" ? await stub.citoData("valpast")
+        : what === "valorant/upcoming" ? await stub.citoData("valupcoming")
         : ci[2] ? await stub.citoData("cs2maps", ci[2])
         : ci[4] ? await stub.citoSnapshot(ci[4])
         : await stub.citoData("valmatch", ci[3]);

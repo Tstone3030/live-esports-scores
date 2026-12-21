@@ -13,6 +13,8 @@
   var POLL_MS = 15000; // same as the Worker's shared copy
   var FRESH_MS = 90e3; // a live feed older than this is ignored
   var PAST_REFRESH_MS = 120e3; // recent-match lists, same as the Worker's copy
+  var UPCOMING_REFRESH_MS = 300e3; // the schedule changes slowly
+  var UPCOMING_DAYS = 3; // upcoming matches are shown this far ahead
   var RETRY_MS = 120e3; // a map Cito hasn't finished processing is asked for again after this
   var SNAP_RETRY_MS = 60e3; // saved end-of-map snapshots are asked for again after this
   var LIVE_MAPS_MS = 60e3; // a live match's map list is asked for again after this (the Worker shares one copy for the same time)
@@ -29,8 +31,8 @@
   var valKept = load(K_VAL); // valorant match id -> trimmed match with player lines (complete only)
   var mapsLive = {}; // cs2 match id -> maps of a match still being played (kept in memory only; the maps that have ended are final)
   var snapKept = {}; // cs2 match id -> end-of-map snapshots from the Worker (kept in memory only, they are replaced by indexed stats)
-  var cs2Live = [], valLive = [], cs2Past = [], valPast = [];
-  var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0;
+  var cs2Live = [], valLive = [], cs2Past = [], valPast = [], valUp = [];
+  var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0, valUpAt = 0;
   var logos = { cs2: {}, valorant: {} }; // team name -> logo URL, learned from Cito's lists
   var retryAt = new Map();
   var polling = false; // the live poll is running
@@ -359,7 +361,7 @@
     midnight.setHours(0, 0, 0, 0);
     var live = Date.now() - valLiveAt <= FRESH_MS ? valLive : [];
     var seen = {};
-    return live.concat(valPast).filter(function (m) {
+    var rows = live.concat(valPast).filter(function (m) {
       if (seen[m.id]) return false;
       seen[m.id] = true;
       var at = Date.parse(m.starts);
@@ -368,6 +370,18 @@
       var st = stateFor(m);
       return { s: seriesFor(m), st: st, k: st.finished ? "final" : "live" };
     });
+    // Scheduled matches from the next few days. Matches with both teams still to be decided, ones GRID lists,
+    // and ones already live or finished above are left out; a card with no state shows as "Scheduled".
+    var now = Date.now(), tbd = function (n) { return !n || /^(tbd|tba)\b/i.test(String(n).trim()); };
+    valUp.forEach(function (m) {
+      var at = Date.parse(m.starts);
+      if (seen[m.id] || !at || at < now - 30 * 60e3 || at > now + UPCOMING_DAYS * 864e5) return;
+      if (tbd(m.t1) && tbd(m.t2)) return;
+      if (covered(gridRows, m)) return;
+      seen[m.id] = true;
+      rows.push({ s: seriesFor(m), st: null, k: "upcoming" });
+    });
+    return rows;
   };
 
   // State of one Cito-only match for its detail view (null if Cito no longer lists it).
@@ -403,10 +417,11 @@
   async function refreshList(path, kind) {
     var r = await get(path);
     if (!ok(r)) return false;
-    var before = sig(kind === "cs2live" ? cs2Live : kind === "vallive" ? valLive : kind === "cs2past" ? cs2Past : valPast);
+    var before = sig(kind === "cs2live" ? cs2Live : kind === "vallive" ? valLive : kind === "cs2past" ? cs2Past : kind === "valup" ? valUp : valPast);
     if (kind === "cs2live") { cs2Live = r.json; cs2LiveAt = Date.now(); }
     else if (kind === "vallive") { valLive = r.json; valLiveAt = Date.now(); }
     else if (kind === "cs2past") { cs2Past = r.json; cs2PastAt = Date.now(); }
+    else if (kind === "valup") { valUp = r.json; valUpAt = Date.now(); }
     else { valPast = r.json; valPastAt = Date.now(); }
     learnLogos(kind.slice(0, 3) === "cs2" ? "cs2" : "valorant", r.json);
     return sig(r.json) !== before;
@@ -425,6 +440,10 @@
         if (Date.now() - valPastAt > PAST_REFRESH_MS && !(retryAt.get("valpast") > Date.now())) {
           if (await refreshList("/cito/valorant/past", "valpast")) changed = true;
           else if (!valPastAt) retryAt.set("valpast", Date.now() + RETRY_MS);
+        }
+        if (Date.now() - valUpAt > UPCOMING_REFRESH_MS && !(retryAt.get("valup") > Date.now())) {
+          if (await refreshList("/cito/valorant/upcoming", "valup")) changed = true;
+          else if (!valUpAt) retryAt.set("valup", Date.now() + RETRY_MS);
         }
         // Finished Valorant matches the Worker kept player lines for: fetch each once.
         for (var m of valPast.slice(0, 40)) {

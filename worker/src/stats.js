@@ -47,6 +47,7 @@ const CITO_DEFAULT_CAP = 8000; // Cito Pro allows 250,000 calls a month, about 8
 const CITO_DEFAULT_CACHE_SECONDS = 15;
 const CITO_LIST_CACHE_MS = 120_000; // recent-match lists are refreshed at most every 2 minutes
 const CITO_LIST_STALE_MS = 30 * 60_000;
+const CITO_UPCOMING_CACHE_MS = 300_000; // the schedule changes slowly: refreshed at most every 5 minutes
 
 const citoRows = (json) => (Array.isArray(json?.data) ? json.data : json?.data?.matches ?? []);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -476,11 +477,16 @@ export class Stats extends DurableObject {
       : this.ciList("vallive", "/valorant/matches/live?limit=50", ttl, STALE_MAX_MS, (t) => JSON.stringify(trimValLive(citoRows(JSON.parse(t)))));
   }
 
-  // kind: "cs2past" | "cs2maps" (id) | "valpast" | "valmatch" (id). Returns { status, body, note? }.
+  // kind: "cs2past" | "cs2maps" (id) | "valpast" | "valupcoming" | "valmatch" (id). Returns { status, body, note? }.
   async citoData(kind, id) {
     if (kind === "cs2past") {
       return this.ciList("cs2past", "/cs2/matches/past?days=3&limit=200", CITO_LIST_CACHE_MS, CITO_LIST_STALE_MS,
         (t) => JSON.stringify(trimCs2Past(citoRows(JSON.parse(t)))));
+    }
+    if (kind === "valupcoming") {
+      // Scheduled Valorant matches, soonest first. The list is long, so the page keeps only the next few days.
+      return this.ciList("valupcoming", "/valorant/matches/upcoming?limit=50", CITO_UPCOMING_CACHE_MS, CITO_LIST_STALE_MS,
+        (t) => JSON.stringify(trimValLive(citoRows(JSON.parse(t)))));
     }
     if (kind === "valpast") {
       // One call returns finished matches with their player lines. The lines are kept per match;
