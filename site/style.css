@@ -380,12 +380,13 @@ body.ms .streams.is-empty .ms-empty { grid-area:auto !important; justify-self:ce
 
 /* Boxscore: the table is only as wide as its columns, so a player's name sits right next to their numbers instead of
    a screen-width away. The match view shrinks to fit it (the header and tabs fit inside, with a sensible minimum). */
-.detail { width:fit-content; min-width:min(100%, 660px); max-width:min(100%, 1080px); }
+.detail { width:fit-content; min-width:min(100%, 810px); max-width:min(100%, 1080px); }
 .detail .stats-note { width:0; min-width:100%; } /* a long note wraps to the table's width instead of stretching it */
 table.stats.box { width:auto; min-width:100%; }
 table.stats.box .num, table.stats.box td.txt:not(:first-child), table.stats.box th.txt:not(:first-child) { width:auto; } /* the 1% shrink trick only works in a full-width table */
 table.stats.box td.txt:first-child, table.stats.box th.txt:first-child { min-width:10em; padding-right:20px; }
 table.stats.box th, table.stats.box td { padding:5px 12px; }
+table.stats.box th:not(:first-child), table.stats.box td:not(:first-child) { padding-left:18px; padding-right:18px; } /* the extra width goes between the stat columns, not into the name column */
 
 .detail-sk { min-height:320px; margin-top:8px; }
 
