@@ -197,8 +197,23 @@
       card("Rejected", fmt(tot.hook_rejected), "bad signature, stale, or Worker not set up") +
       card("Test / repeated", fmt(tot.hook_tests) + " / " + fmt(tot.hook_dupes), "test deliveries and Cito retries");
     var html = "";
-    html += "<h3>Cito calls by purpose</h3><div class=\"scroll\"><table><thead><tr><th>Live feeds</th><th>End-of-map snapshots</th><th>Recent-match lists</th><th>Match details</th><th>Explorer</th><th>Total</th></tr></thead><tbody><tr><td>" +
-      fmt(tot.cito_calls_live) + "</td><td>" + fmt(tot.cito_calls_snap) + "</td><td>" + fmt(tot.cito_calls_past) + "</td><td>" + fmt(tot.cito_calls_detail) + "</td><td>" + fmt(tot.cito_calls_explore) + "</td><td>" + fmt(tot.cito_calls) + "</td></tr></tbody></table></div>";
+    // Calls by endpoint over the range shown (ids and query strings removed).
+    var ep = {}, epN = 0;
+    buckets().forEach(function (b) {
+      Object.keys(data.hours).forEach(function (h) {
+        if (h.indexOf(b.key) !== 0) return;
+        Object.keys(data.hours[h]).forEach(function (m) { if (m.indexOf("cito_ep:") === 0) { ep[m.slice(8)] = (ep[m.slice(8)] || 0) + data.hours[h][m]; epN += data.hours[h][m]; } });
+      });
+    });
+    var unl = Math.max(0, (tot.cito_calls || 0) - (tot.cito_calls_live || 0) - (tot.cito_calls_snap || 0) - (tot.cito_calls_past || 0) - (tot.cito_calls_detail || 0) - (tot.cito_calls_explore || 0));
+    html += "<h3>Cito calls by purpose</h3><div class=\"scroll\"><table><thead><tr><th>Live feeds</th><th>End-of-map snapshots</th><th>Recent-match lists</th><th>Match details</th><th>Explorer</th>" + (unl ? "<th>Not labelled</th>" : "") + "<th>Total</th></tr></thead><tbody><tr><td>" +
+      fmt(tot.cito_calls_live) + "</td><td>" + fmt(tot.cito_calls_snap) + "</td><td>" + fmt(tot.cito_calls_past) + "</td><td>" + fmt(tot.cito_calls_detail) + "</td><td>" + fmt(tot.cito_calls_explore) + "</td>" + (unl ? "<td>" + fmt(unl) + "</td>" : "") + "<td>" + fmt(tot.cito_calls) + "</td></tr></tbody></table></div>";
+    var eps = Object.keys(ep).sort(function (x, y) { return ep[y] - ep[x]; });
+    html += "<h3>Cito calls by endpoint</h3>";
+    if (!eps.length) html += '<p class="note">No calls recorded by endpoint yet. This fills in as calls are made.</p>';
+    else html += '<div class="scroll"><table class="left"><thead><tr><th>Endpoint</th><th>Calls</th><th>Share</th></tr></thead><tbody>' + eps.slice(0, 15).map(function (p) {
+      return "<tr><td>" + esc(p) + "</td><td>" + fmt(ep[p]) + "</td><td>" + Math.round(ep[p] / epN * 100) + "%</td></tr>";
+    }).join("") + "</tbody></table></div>" + (epN < (tot.cito_calls || 0) ? '<p class="note">' + fmt((tot.cito_calls || 0) - epN) + " earlier calls were counted before endpoints were recorded.</p>" : "");
     html += "<h3>Recent deliveries</h3>";
     if (!log.length) html += '<p class="note">No deliveries yet.</p>';
     else html += '<div class="scroll"><table class="left"><thead><tr><th>When</th><th>Event</th><th>Match</th><th>Round</th><th>Result</th></tr></thead><tbody>' + log.slice(0, 30).map(function (e) {

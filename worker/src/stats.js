@@ -50,6 +50,9 @@ const CITO_LIST_CACHE_MS = 120_000; // recent-match lists are refreshed at most 
 const CITO_LIST_STALE_MS = 30 * 60_000;
 const CITO_UPCOMING_CACHE_MS = 300_000; // the schedule changes slowly: refreshed at most every 5 minutes
 
+// A Cito path with ids and query strings removed, so calls can be counted by endpoint on the dashboard.
+const citoEndpoint = (path) => String(path).split("?")[0].replace(/\/[^/]*\d{3,}[^/]*/g, "/:id").replace(/\/[0-9a-f-]{20,}/gi, "/:id");
+
 const citoRows = (json) => (Array.isArray(json?.data) ? json.data : json?.data?.matches ?? []);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -432,6 +435,8 @@ export class Stats extends DurableObject {
     this.ciUsed.n += 1;
     // What the call was for, so the dashboard can show where the credits go.
     this.add(kind ?? (/\/scoreboard$/.test(path) ? "cito_calls_snap" : /\/live(\?|$)/.test(path) ? "cito_calls_live" : /\/past\?/.test(path) ? "cito_calls_past" : "cito_calls_detail"));
+    this.add("cito_ep:" + citoEndpoint(path)); // which endpoint, for the dashboard's per-endpoint table
+    this.maybeFlush(); // Cito calls can happen with no page traffic, so make sure these counters get saved
     try {
       const base = this.env.CITO_BASE || "https://api.citoapi.com/api/v1";
       const res = await fetch(base + path, { headers: { "x-api-key": this.env.CITO_API_KEY } });
@@ -454,7 +459,6 @@ export class Stats extends DurableObject {
   // One read-only call from the admin Cito explorer.
   async citoExplore(path) { return this.ciGet(path, "cito_calls_explore"); }
 
-  // A shared, time-limited copy of one list. fetchRows(text) -> body string.
   // GRID / Riot GraphQL answers, shared by everyone. Kept in memory only (no storage writes): a restart
   // just means one fresh call. Returns the body to send and the counters to record.
   grid = new Map(); // key -> { status, text, exp }
@@ -504,6 +508,7 @@ export class Stats extends DurableObject {
     return { status: res.status, text, failed: !ttl };
   }
 
+  // A shared, time-limited copy of one list. fetchRows(text) -> body string.
   async ciList(key, path, ttlMs, staleMs, toBody) {
     const have = this.ci[key];
     if (have && Date.now() - have.at < ttlMs) { this.add("cache_hits"); return { status: 200, body: have.body }; }
