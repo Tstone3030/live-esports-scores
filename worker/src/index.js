@@ -80,9 +80,9 @@ function track(env, ctx, request, counts, withVisitor = true) {
 }
 
 // Constant-time comparison of the admin token (hashes first so lengths don't leak).
-async function tokenOk(env, request) {
+async function tokenOk(env, request, givenToken = null) {
   if (!env.ADMIN_TOKEN) return null; // not configured
-  const given = (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const given = givenToken ?? (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const enc = new TextEncoder();
   const [a, b] = await Promise.all([
     crypto.subtle.digest("SHA-256", enc.encode(given)),
@@ -124,11 +124,11 @@ async function visitorHash(request) {
 
 // Checks the admin token with a lockout after repeated wrong guesses. Returns null when the token is right,
 // otherwise the Response to send (503 not configured, 401 wrong, 429 locked out).
-async function adminCheck(env, ctx, request, asJson = false) {
+async function adminCheck(env, ctx, request, asJson = false, givenToken = null) {
   const reply = (status, text, extra = {}) => asJson
     ? new Response(JSON.stringify({ error: text }), { status, headers: { "Content-Type": "application/json", ...NO_STORE, ...extra } })
     : new Response(text, { status, headers: { ...NO_STORE, ...extra } });
-  const ok = await tokenOk(env, request);
+  const ok = await tokenOk(env, request, givenToken);
   if (ok === null) return reply(503, "ADMIN_TOKEN is not set on the Worker");
   if (!env.STATS) return ok ? null : reply(401, "Unauthorized");
   const h = await visitorHash(request);
@@ -147,11 +147,112 @@ const EXPLORE_NO = /webhook|\/keys?\b|billing|account|\.\.|\/\//i;
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
 
+// ---- Dev environment (only when the Worker is deployed with DEV_GATE set) ----
+// The dev Worker serves the site's files and the API from one address, and nothing on it is reachable without the
+// admin token: a visitor logs in once at /dev-login and gets a signed cookie. Production never sets DEV_GATE.
+const DEV_COOKIE = "__Host-dev_session";
+const DEV_SESSION_SECONDS = 14 * 86400;
+const DEV_API = /^\/(admin|opendota|cito|riot|series-state|central-data)(\/|$)/;
+const devAuthed = new WeakSet(); // requests that already carry a valid dev session
+
+// The site's own address is the dev Worker, so a same-origin request carries no Origin header: a logged-in dev
+// request counts as coming from the allowed origin.
+function originOk(env, request, origin) {
+  if (!env.ALLOWED_ORIGIN || env.ALLOWED_ORIGIN === "*") return true;
+  return origin === env.ALLOWED_ORIGIN || devAuthed.has(request);
+}
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+async function devSign(env, exp) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.ADMIN_TOKEN), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("dev-session|" + exp)));
+}
+async function devCookieOk(env, request) {
+  const m = new RegExp("(?:^|;\\s*)" + DEV_COOKIE + "=([0-9]+)\\.([0-9a-f]{64})").exec(request.headers.get("Cookie") ?? "");
+  if (!m || Number(m[1]) * 1000 < Date.now()) return false;
+  const want = await devSign(env, m[1]);
+  let diff = 0; // compared in full, whatever the first mismatch
+  for (let i = 0; i < 64; i++) diff |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
+  return diff === 0;
+}
+
+const LOGIN_PAGE = (msg, next) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Dev sign in</title>
+<style>:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#14171c;--muted:#5b6472;--accent:#2b6cf6}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1a1d24;--fg:#e8eaed;--muted:#8a93a3}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+form{background:var(--card);padding:24px;border-radius:14px;width:min(340px,calc(100vw - 32px));display:grid;gap:12px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+h1{margin:0;font-size:1.1rem}p{margin:0;color:var(--muted);font-size:.85rem}.err{color:#e5484d}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--muted);background:transparent;color:var(--fg)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;cursor:pointer}</style></head>
+<body><form method="post" action="/dev-login"><h1>Dev environment</h1><p>Enter the admin token to continue.</p>
+${msg ? `<p class="err" role="alert">${msg}</p>` : ""}<input type="hidden" name="next" value="${next}">
+<input type="password" name="token" autocomplete="current-password" aria-label="Admin token" autofocus required><button>Sign in</button></form></body></html>`;
+
+const safeNext = (n) => (typeof n === "string" && /^\/(?![\/\\])[\w\-./?=&%]*$/.test(n) && !n.startsWith("/dev-login") ? n : "/");
+
+// Returns a Response to send instead of the normal handling, or null to carry on (the request is signed in).
+async function devGate(request, env, ctx, url) {
+  const plain = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
+  if (/^\/cito\/(webhook|live-hook)$/.test(url.pathname)) return null; // signed deliveries carry their own proof
+  if (!env.ADMIN_TOKEN) return new Response("ADMIN_TOKEN is not set on this Worker, so the dev site stays locked.", { status: 503, headers: plain });
+  const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", ...plain } });
+  if (url.pathname === "/dev-login") {
+    const next = safeNext(url.searchParams.get("next"));
+    if (request.method === "GET") return html(LOGIN_PAGE("", next));
+    if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: plain });
+    const wait = overLimit(env, request, "admin");
+    if (wait) return html(LOGIN_PAGE("Too many attempts. Wait a moment.", next), 429);
+    if (Number(request.headers.get("Content-Length") ?? 0) > 4096) return new Response("Body too large", { status: 413, headers: plain });
+    let form;
+    try { form = await request.formData(); } catch { return html(LOGIN_PAGE("Something went wrong. Try again.", next), 400); }
+    const nextPost = safeNext(form.get("next"));
+    const denied = await adminCheck(env, ctx, request, false, String(form.get("token") ?? ""));
+    if (denied) {
+      const locked = denied.status === 429;
+      return html(LOGIN_PAGE(locked ? "Too many wrong tokens. Try again in 15 minutes." : denied.status === 503 ? "ADMIN_TOKEN is not set." : "That token is not right.", nextPost), denied.status === 503 ? 503 : locked ? 429 : 401);
+    }
+    const exp = Math.floor(Date.now() / 1000) + DEV_SESSION_SECONDS;
+    return new Response(null, { status: 303, headers: { ...plain, Location: nextPost, "Set-Cookie": `${DEV_COOKIE}=${exp}.${await devSign(env, exp)}; Path=/; Max-Age=${DEV_SESSION_SECONDS}; HttpOnly; Secure; SameSite=Strict` } });
+  }
+  if (url.pathname === "/dev-logout") {
+    return new Response(null, { status: 303, headers: { ...plain, Location: "/dev-login", "Set-Cookie": `${DEV_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict` } });
+  }
+  if (await devCookieOk(env, request)) { devAuthed.add(request); return null; }
+  if (request.method === "GET" && (!DEV_API.test(url.pathname) || url.pathname === "/admin") && (request.headers.get("Accept") ?? "").includes("text/html")) {
+    return new Response(null, { status: 303, headers: { ...plain, Location: "/dev-login?next=" + encodeURIComponent(safeNext(url.pathname + url.search)) } });
+  }
+  return new Response("Sign in at /dev-login", { status: 401, headers: plain });
+}
+
+// The site's files (dev only). config.js is rewritten so the site talks to this same address, and a DEV badge marks the page.
+async function devAsset(request, env, url) {
+  const res = await env.ASSETS.fetch(request);
+  const out = new Response(res.body, res);
+  out.headers.set("X-Robots-Tag", "noindex, nofollow");
+  out.headers.set("Cache-Control", "no-store");
+  if (url.pathname !== "/config.js" || !res.ok) return out;
+  let js = await res.text();
+  js = js.replace(/WORKER_URL:\s*"[^"]*"/, `WORKER_URL: ${JSON.stringify(url.origin)}`);
+  js += `\nwindow.CONFIG.ENV = "dev";\ndocument.addEventListener("DOMContentLoaded", function () {\n  document.title = "[DEV] " + document.title;\n  var b = document.createElement("div"); b.textContent = "DEV"; b.title = "Dev environment. Click to sign out."; b.setAttribute("role", "link");\n  b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:99999;background:#f59e0b;color:#111;font:700 11px/1 system-ui,sans-serif;letter-spacing:.08em;padding:5px 8px;border-radius:6px;opacity:.9;cursor:pointer";\n  b.addEventListener("click", function () { location.href = "/dev-logout"; });\n  document.body.appendChild(b);\n});\n`;
+  const h = new Headers(out.headers);
+  h.set("Content-Type", "application/javascript; charset=utf-8");
+  h.delete("Content-Length");
+  return new Response(js, { status: 200, headers: h });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const headers = cors(env, request);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     const url = new URL(request.url);
+
+    // ---- Dev environment: everything is behind the admin token login, and the site's files are served from here ----
+    if (env.DEV_GATE) {
+      const gated = await devGate(request, env, ctx, url);
+      if (gated) return gated;
+      if (env.ASSETS && (request.method === "GET" || request.method === "HEAD") && !DEV_API.test(url.pathname)) return devAsset(request, env, url);
+    }
 
     // ---- Admin dashboard (not linked from the site; the stats need the admin token) ----
     if (request.method === "GET" && url.pathname === "/admin") {
@@ -198,7 +299,7 @@ export default {
     const od = request.method === "GET" ? /^\/opendota\/(live|pro|heroes|match\/(\d{6,12}))$/.exec(url.pathname) : null;
     if (od) {
       const origin = request.headers.get("Origin");
-      if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
+      if (!originOk(env, request, origin)) {
         track(env, ctx, request, { blocked_requests: 1 }, false);
         return new Response("Forbidden origin", { status: 403, headers });
       }
@@ -223,7 +324,7 @@ export default {
       : null;
     if (ci) {
       const origin = request.headers.get("Origin");
-      if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
+      if (!originOk(env, request, origin)) {
         track(env, ctx, request, { blocked_requests: 1 }, false);
         return new Response("Forbidden origin", { status: 403, headers });
       }
@@ -290,7 +391,7 @@ export default {
     }
 
     const origin = request.headers.get("Origin");
-    if (env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== "*" && origin !== env.ALLOWED_ORIGIN) {
+    if (!originOk(env, request, origin)) {
       track(env, ctx, request, { blocked_requests: 1 }, false);
       return new Response("Forbidden origin", { status: 403, headers });
     }

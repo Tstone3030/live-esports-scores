@@ -36,3 +36,34 @@ class_name = "Stats"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Stats"]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Dev environment: a second Worker, "live-esports-proxy-dev", that serves this repo's site/ folder AND the API from one
+# address, behind a login with the admin token. Nothing on it is reachable without signing in at /dev-login.
+# Deploy:  cd worker && npx wrangler deploy --env dev
+# Its secrets are separate from production's:  npx wrangler secret put GRID_API_KEY --env dev   (and RIOT_API_KEY,
+# OPENDOTA_API_KEY, CITO_API_KEY, ADMIN_TOKEN). It has its own counters and caches (its own Durable Object).
+# The data providers' keys are shared with production, so the dev caps below are kept low: dev must not use up
+# GRID's calls-a-minute or the Cito / OpenDota allowances that the live site needs.
+[env.dev.vars]
+ALLOWED_ORIGIN = "https://live-esports-proxy-dev.tstone-dev.workers.dev"
+DEV_GATE = "1"
+GRID_PER_MINUTE = "8"
+OPENDOTA_DAILY_CAP = "500"
+OPENDOTA_CACHE_SECONDS = "15"
+CITO_DAILY_CAP = "1500"
+CITO_CACHE_SECONDS = "15"
+
+[env.dev.assets]
+directory = "../site"
+binding = "ASSETS"
+run_worker_first = true
+
+[[env.dev.durable_objects.bindings]]
+name = "STATS"
+class_name = "Stats"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Stats"]
