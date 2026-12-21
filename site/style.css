@@ -305,3 +305,45 @@ body.home .topnav { background:color-mix(in srgb, var(--card) 72%, transparent);
 body.home .games { background:color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter:blur(10px); }
 body.home .cards .card { background:color-mix(in srgb, var(--card) 88%, transparent); }
 body.home .cards .card.is-live { box-shadow:inset 3px 0 0 var(--live), 0 0 24px color-mix(in srgb, var(--live) 18%, transparent); }
+
+/* ---- Match list polish: live ring and score flash, clear winners, team tiles, loading placeholders ---- */
+/* A live card breathes a soft red ring; a score that just changed flashes once. The flash box wraps the digit
+   itself (with equal padding on both sides), so it stays centred on the number whatever the column width. */
+body.home .cards .card.is-live { animation:live-ring 2.6s ease-in-out infinite; }
+@keyframes live-ring {
+  0%,100% { box-shadow:inset 3px 0 0 var(--live), 0 0 0 0 color-mix(in srgb, var(--live) 40%, transparent), 0 0 18px color-mix(in srgb, var(--live) 12%, transparent); }
+  50% { box-shadow:inset 3px 0 0 var(--live), 0 0 0 6px transparent, 0 0 34px color-mix(in srgb, var(--live) 30%, transparent); }
+}
+body.home .card .team .d { display:inline-block; }
+body.home .card .team .d.flash { padding:1px 6px; margin:-1px -6px; border-radius:6px; animation:score-flash 2.6s ease-out; }
+@keyframes score-flash {
+  0%,35% { background:var(--live); color:#fff; transform:scale(1.18); box-shadow:0 0 14px color-mix(in srgb, var(--live) 65%, transparent); }
+  100% { background:transparent; transform:none; box-shadow:0 0 0 transparent; }
+}
+
+/* A finished match: the winner stands out, the loser steps back. */
+body.home .card.is-final { border-color:color-mix(in srgb, var(--win) 26%, var(--line)); }
+body.home .card.is-final .team:not(.cols) { border-radius:8px; padding:7px 8px; margin:0 -8px; }
+body.home .card.is-final .team.won { background:linear-gradient(90deg, color-mix(in srgb, var(--win) 20%, transparent), transparent 85%); box-shadow:inset 3px 0 0 var(--win); opacity:1; }
+body.home .card.is-final .team:not(.won):not(.cols) { opacity:.55; filter:saturate(.6); }
+body.home .card.is-final .status.final { color:var(--win); background:color-mix(in srgb, var(--win) 16%, transparent); padding:2px 9px; border-radius:99px; font-weight:800; letter-spacing:.04em; }
+
+/* Team tile for a team with no logo. */
+.logo.mono { display:inline-flex; align-items:center; justify-content:center; border-radius:28%; color:#fff; font-weight:800; font-size:11px; line-height:1; background:hsl(var(--h, 215) 55% 44%); user-select:none; }
+.logo.mono.tbd { background:color-mix(in srgb, var(--muted) 35%, transparent); color:var(--muted); }
+body.home .card .team .logo.mono { font-size:13px; }
+.team-box h3 .logo.mono { font-size:13px; }
+.sb-team .logo.mono { font-size:20px; }
+.team-line .logo.mono { font-size:10px; }
+
+/* Loading placeholders, and cards easing in when a list first appears. */
+.sk { border:1px solid var(--line); border-radius:14px; padding:14px 16px; background:color-mix(in srgb, var(--card) 88%, transparent); display:flex; flex-direction:column; gap:12px; min-height:150px; }
+.sk i { display:block; border-radius:8px; height:22px; background:linear-gradient(90deg, color-mix(in srgb, var(--muted) 14%, transparent) 20%, color-mix(in srgb, var(--muted) 30%, transparent) 50%, color-mix(in srgb, var(--muted) 14%, transparent) 80%); background-size:200% 100%; animation:sk-shimmer 1.4s linear infinite; }
+.sk i:nth-child(1) { height:12px; width:45%; } .sk i:nth-child(2) { width:80%; } .sk i:nth-child(3) { width:70%; } .sk i:nth-child(4) { height:10px; width:55%; margin-top:auto; }
+@keyframes sk-shimmer { to { background-position:-200% 0; } }
+#list.enter .cards .card { animation:card-in .38s ease both; animation-delay:calc(var(--i, 0) * 35ms); }
+@keyframes card-in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) {
+  body.home .cards .card.is-live, body.home .card .team .d.flash, .sk i, #list.enter .cards .card { animation:none; }
+  body.home .card .team .d.flash { background:var(--live); color:#fff; }
+}

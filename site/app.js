@@ -78,6 +78,16 @@ function logoFor(series, team) {
   return window.Cito?.logo?.(series, team.name) ?? null; // Cito's logo when GRID has none (and for Cito-only matches)
 }
 
+// A team with no logo gets a coloured tile with its first letter, so names line up and every card has an icon.
+function monogram(name) {
+  const n = (name ?? "").trim();
+  const tbd = !n || /^tbd\b/i.test(n);
+  const m = el("span", "logo mono" + (tbd ? " tbd" : ""), tbd ? "?" : [...n][0].toUpperCase());
+  if (!tbd) m.style.setProperty("--h", String([...n.toLowerCase()].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)));
+  m.setAttribute("aria-hidden", "true");
+  return m;
+}
+
 function teamLabel(series, team, tag = "span") {
   const wrap = el(tag, "name");
   const url = logoFor(series, team);
@@ -86,9 +96,9 @@ function teamLabel(series, team, tag = "span") {
     img.src = url;
     img.alt = "";
     img.loading = "lazy";
-    img.addEventListener("error", () => img.remove());
+    img.addEventListener("error", () => img.replaceWith(monogram(team.name)));
     wrap.append(img);
-  }
+  } else wrap.append(monogram(team.name));
   wrap.append(document.createTextNode(team.name ?? "TBD"));
   return wrap;
 }
@@ -117,6 +127,28 @@ const parseHash = () => {
   try { return { game: m[1], id: decodeURIComponent(m[2]) }; } catch { return null; }
 };
 const listUrl = () => location.pathname + location.search;
+
+// The last score shown for each cell, so a number that changed on a live card can flash once.
+const scoreMem = new Map(), flashAt = new Map();
+const FLASH_MS = 2600;
+let quietUntil = Date.now() + 8000; // numbers settling right after a page or tab opens are not news
+function scoreCell(cls, value, key, live) {
+  const v = String(value ?? "–");
+  const prev = scoreMem.get(key);
+  scoreMem.set(key, v);
+  const now = Date.now();
+  if (live && prev !== undefined && prev !== v && v !== "–" && now > quietUntil) flashAt.set(key, now);
+  const since = now - (flashAt.get(key) ?? -Infinity);
+  const d = el("span", "d", v);
+  if (live && since < FLASH_MS) {
+    // A list redrawn mid-flash carries on from where the animation was instead of starting over.
+    d.classList.add("flash");
+    d.style.animationDelay = `-${since}ms`;
+  }
+  const c = el("span", cls);
+  c.append(d);
+  return c;
+}
 
 function card(series, state, onOpen, pending = false) {
   const openable = !!onOpen && !!(state?.started || state?.finished);
@@ -153,12 +185,12 @@ function card(series, state, onOpen, pending = false) {
   teams.forEach((t) => {
     const row = el("div", "team" + (t.won ? " won" : ""));
     row.append(teamLabel(series, t));
-    games.forEach((g) => {
+    const mk = [active, series.id, t.id ?? t.name].join("|");
+    games.forEach((g, gi) => {
       const gt = (g.teams ?? []).find((x) => (t.id && x.id === t.id) || x.name === t.name);
-      const cell = el("span", "mscore" + (gt?.won ? " w" : "") + (g.finished ? "" : " live"), String(gt?.score ?? "–"));
-      row.append(cell);
+      row.append(scoreCell("mscore" + (gt?.won ? " w" : "") + (g.finished ? "" : " live"), gt?.score, mk + "|m" + gi, live));
     });
-    row.append(el("span", "score", String(t.score ?? "–")));
+    row.append(scoreCell("score", t.score, mk + "|s", live));
     c.append(row);
   });
 
@@ -329,6 +361,25 @@ function tryDeep() {
   return true;
 }
 
+let enterNext = true, enterTimer = 0;
+
+// Grey placeholder cards shown while a list loads for the first time.
+function skeleton() {
+  const sec = el("section", "group");
+  const head = el("h2", "group-head");
+  head.append(el("span", "group-title", "Loading matches"));
+  const cards = el("div", "cards");
+  for (let i = 0; i < 6; i++) {
+    const c = el("div", "sk");
+    c.append(el("i"), el("i"), el("i"), el("i"));
+    cards.append(c);
+  }
+  sec.append(head, cards);
+  sec.setAttribute("role", "status");
+  sec.setAttribute("aria-label", "Loading matches");
+  return sec;
+}
+
 function renderRows() {
   const list = $("#list");
   if (selected) return;
@@ -370,11 +421,22 @@ function renderRows() {
     sec.append(head);
     if (!collapsed) {
       const cards = el("div", "cards");
-      g.rows.forEach((r) => cards.append(card(r.s, r.st, openDetail, r.k === "live?" && !r.st && !noFeed.has(r.s.id) && new Date(r.s.startTimeScheduled) < now - 15 * 60e3)));
+      g.rows.forEach((r, i) => {
+        const c = card(r.s, r.st, openDetail, r.k === "live?" && !r.st && !noFeed.has(r.s.id) && new Date(r.s.startTimeScheduled) < now - 15 * 60e3);
+        c.style.setProperty("--i", String(Math.min(i, 12)));
+        cards.append(c);
+      });
       sec.append(cards);
     }
     return sec;
   }));
+  // Cards ease in once when a list first appears (new tab, first load), not on every refresh.
+  if (enterNext) {
+    enterNext = false;
+    list.classList.add("enter");
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => list.classList.remove("enter"), 1200);
+  }
 }
 
 $("#f-tournament")?.addEventListener("change", (e) => { listFilter.tournament = e.target.value; renderRows(); });
@@ -1224,7 +1286,9 @@ function setGame(g, run = true) {
   listFilter.tournament = "";
   syncToolbar();
   document.querySelectorAll("button[data-game]").forEach((x) => x.classList.toggle("on", x.dataset.game === g));
-  showSavedList();
+  enterNext = true;
+  quietUntil = Date.now() + 8000;
+  if (!showSavedList()) $("#list").replaceChildren(skeleton());
   if (run) start();
 }
 document.querySelectorAll("button[data-game]").forEach((b) =>
