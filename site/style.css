@@ -56,6 +56,7 @@ table.stats .txt { text-align:left; }
 .topnav a { color:var(--muted); text-decoration:none; padding:8px 14px; border-radius:8px 8px 0 0; font-weight:600; }
 .topnav a:hover { color:var(--fg); }
 .topnav a.on { color:var(--fg); box-shadow:inset 0 -3px 0 var(--accent); }
+.topnav a.ext::after, .rail-nav a.ext::after { content:" \2197"; font-size:.8em; opacity:.7; } /* a link to another site, opens in a new tab */
 
 /* Multi-stream page: controls in a left rail so the streams get the full height */
 body.ms { height:100vh; height:100dvh; display:flex; overflow:hidden; }
