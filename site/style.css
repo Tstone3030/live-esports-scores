@@ -388,3 +388,7 @@ table.stats.box td.txt:first-child, table.stats.box th.txt:first-child { min-wid
 table.stats.box th, table.stats.box td { padding:5px 12px; }
 
 .detail-sk { min-height:320px; margin-top:8px; }
+
+/* A match that hasn't started yet, opened to wait for its first round. */
+.chip.scheduled { background:color-mix(in srgb, var(--accent, var(--muted)) 18%, transparent); color:var(--accent, var(--muted)); }
+.detail .round-banner.pre .round-score { font-weight:500; opacity:.8; }

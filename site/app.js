@@ -128,6 +128,33 @@ const parseHash = () => {
 };
 const listUrl = () => location.pathname + location.search;
 
+// A match that hasn't started has no state yet. This stands in for it, so the match can be opened and watched until it goes live.
+function pregameState(series) {
+  return {
+    id: series.id, valid: true, started: false, finished: false, pregame: true, updatedAt: null,
+    format: series.format?.nameShortened ?? null,
+    teams: (series.teams ?? []).map((t) => ({ id: t.baseInfo?.id, name: t.baseInfo?.name, score: 0, won: false, players: [] })),
+    games: [],
+  };
+}
+// What an open match shows: the live state when there is one, otherwise the waiting page. Dota 2's OpenDota overlay needs a
+// started GRID series, so it only ever sees a real state. Matches long past their start with no data still report no stats.
+function shownOrPre(series, st, game) {
+  if (!st && lastDetail.get(series.id)?.st?.started) return null; // GRID has gone quiet on a match that was under way: the caller keeps the last stats
+  const shown = shownState(series, st ?? (game === "dota2" || series.cito ? null : pregameState(series)), game);
+  if (shown) return shown.pregame && shown.started ? { ...shown, pregame: false } : shown; // Cito can start the waiting state ahead of GRID
+  return Date.parse(series.startTimeScheduled) > Date.now() - 3 * 3600e3 ? pregameState(series) : null;
+}
+// A match that was waiting and has just gone live opens on its live map, so the round and timer are in view.
+function followLive(shown) {
+  const was = selected.pregame;
+  selected.pregame = !!shown.pregame;
+  if (!was || shown.pregame || selected.view !== "total") return;
+  const i = (shown.games ?? []).findIndex((g) => g.started && !g.finished);
+  if (i >= 0) selected.view = i;
+}
+const startsSoon = (series) => Date.parse(series.startTimeScheduled) - Date.now() < 20 * 60e3; // also true once the start time has passed
+
 // The last score shown for each cell, so a number that changed on a live card can flash once.
 const scoreMem = new Map(), flashAt = new Map();
 const FLASH_MS = 2600;
@@ -151,7 +178,7 @@ function scoreCell(cls, value, key, live) {
 }
 
 function card(series, state, onOpen, pending = false) {
-  const openable = !!onOpen && !!(state?.started || state?.finished);
+  const openable = !!onOpen; // a match that hasn't started can be opened too, and waits there for its first round
   const c = el(openable ? "a" : "article", "card");
   if (openable) c.href = matchHash(active, series);
   const finished = !!state?.finished;
@@ -211,7 +238,7 @@ function card(series, state, onOpen, pending = false) {
 
   if (openable) {
     c.classList.add("clickable");
-    foot.append(el("span", "hint", "Player stats →"));
+    foot.append(el("span", "hint", state?.started || state?.finished ? "Player stats →" : "Open match →"));
     // A plain click opens the match in this page; ctrl/cmd/shift/middle click and the context menu are left to the browser.
     c.addEventListener("click", (e) => {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -645,7 +672,7 @@ function boxscore(game, view, teams, series) {
 
 // CS2 round tracker. Rounds are the game's "segments"; wins are counted from finished
 // segments, falling back to the team scores when GRID sends no segments.
-function roundBanner(g, updatedAt) {
+function roundBanner(g, updatedAt, game) {
   const rounds = roundsOf(g);
   const done = rounds.filter((s) => s.finished);
   let wins = (g.teams ?? []).map((t) =>
@@ -656,9 +683,10 @@ function roundBanner(g, updatedAt) {
   const cito = g.cito?.scores && !g.finished ? g.cito : null;
   if (cito) { wins = cito.scores; played = Math.max(0, (cito.round ?? cito.scores.reduce((a, b) => a + b, 0) + 1) - 1); }
   const banner = el("div", "round-banner" + (g.finished ? "" : " live"));
-  // Round timer: how long the open round had run as of GRID's snapshot, ticking up from there
-  // and stopping at the longest a round can last. GRID's game clock is the whole map's time
-  // (e.g. 36:19 at round 17), so it is shown separately as map time.
+  // Round timer only, counting down like the game's own. Cito sends the time left. GRID only says when the open
+  // round started, so the time left is worked out from the round's length as of GRID's snapshot; it can't tell
+  // whether the bomb or spike is down, so it rests at 0:00 until the round ends. GRID's game clock is the
+  // whole map's time and is not shown.
   const open = rounds.find((s) => s.started && !s.finished && s.startedAt);
   const snap = updatedAt ? Date.parse(updatedAt) : NaN;
   const sinceStart = open && Number.isFinite(snap) ? Math.max(0, (snap - Date.parse(open.startedAt)) / 1000) : null;
@@ -671,13 +699,10 @@ function roundBanner(g, updatedAt) {
       label.append(document.createTextNode(" · "), t);
     }
   } else if (!g.finished && sinceStart != null && sinceStart <= ROUND_MAX_SECONDS) {
-    const t = tickSpan(sinceStart, 1, "clock");
-    t.dataset.max = String(ROUND_MAX_SECONDS);
+    const t = tickSpan(Math.max(0, (ROUND_SECONDS[game] ?? ROUND_SECONDS.cs2) - sinceStart), -1, "clock");
+    t.dataset.min = "0";
     renderTick(t);
     label.append(document.createTextNode(" · "), t);
-  }
-  if (!g.finished && g.clock && typeof g.clock.currentSeconds === "number") {
-    label.append(document.createTextNode(" · Map "), tickSpan(g.clock.currentSeconds, g.clock.ticking ? (g.clock.ticksBackwards ? -1 : 1) : 0, "clock"));
   }
   banner.append(label);
   if (g.cito) banner.append(el("span", "chip cito", "Cito"));
@@ -694,6 +719,8 @@ function fmtAge(v) {
 
 // Longest a CS2 round can run: 1:55 round timer plus the 40s bomb.
 const ROUND_MAX_SECONDS = 155;
+// Length of a round before the bomb or spike goes down.
+const ROUND_SECONDS = { cs2: 115, valorant: 100 };
 
 function renderTick(s) {
   let v = Number(s.dataset.base) + (Number(s.dataset.dir) * (Date.now() - Number(s.dataset.t0))) / 1000;
@@ -733,6 +760,14 @@ function dotaBanner(g, index) {
   if (g.od) banner.append(el("span", "chip od", "OpenDota"));
   const [a, b] = g.teams ?? [];
   if (a && b) banner.append(el("span", "round-score", `${a.name} ${a.kills ?? a.score ?? 0} – ${b.kills ?? b.score ?? 0} ${b.name}`));
+  return banner;
+}
+
+// A match that hasn't started: when it is due, and what will appear here once it is under way.
+function pregameBanner(series, game) {
+  const banner = el("div", "round-banner pre");
+  banner.append(el("span", "round-label", "Not started · " + startLabel(series.startTimeScheduled, Date.now())));
+  banner.append(el("span", "round-score", `This page updates by itself. When the match goes live you'll see ${roundBased(game) ? "the live indicator, round and round timer" : "the live indicator and map clock"} here.`));
   return banner;
 }
 
@@ -866,11 +901,12 @@ function renderDetail(st) {
   (st.games ?? []).forEach((g, i) => {
     if (g.started) addTab(i, `Map ${i + 1}${mapLabel(g)}${g.finished ? "" : " (live)"}`);
   });
-  tabs.append(captureButtons(cap, st, view));
+  if (!st.pregame) tabs.append(captureButtons(cap, st, view));
   cap.append(tabs);
+  if (st.pregame) cap.append(pregameBanner(selected.series, game));
   cap.append(viewLabel(st, view));
   if (view !== "total" && view !== "combo" && st.games?.[view]) {
-    cap.append(roundBased(game) ? roundBanner(st.games[view], st.updatedAt) : dotaBanner(st.games[view], view));
+    cap.append(roundBased(game) ? roundBanner(st.games[view], st.updatedAt, game) : dotaBanner(st.games[view], view));
   }
 
   let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
@@ -932,25 +968,34 @@ function renderDetail(st) {
 
 async function refreshDetail() {
   const list = $("#list");
+  const sel = selected;
   try {
-    let st = selected.series.cito ? window.Cito.stateFor(selected.series) : detailCache.get(selected.series.id);
-    if (!st && !selected.series.cito) {
-      const d = await gql(apiPath(selected.game, "/series-state"), Q.seriesDetail, { id: selected.series.id });
-      st = keepStats(d.seriesState);
-      if (st?.finished) detailCache.set(selected.series.id, st);
+    let st = sel.series.cito ? window.Cito.stateFor(sel.series) : detailCache.get(sel.series.id);
+    if (!st && !sel.series.cito) {
+      // A match still far from its start has nothing to fetch yet: look again every few minutes instead of every poll.
+      if (sel.waitingAt && Date.now() - sel.waitingAt < 180e3 && !startsSoon(sel.series)) st = lastDetail.get(sel.series.id)?.st ?? null;
+      else {
+        const d = await gql(apiPath(sel.game, "/series-state"), Q.seriesDetail, { id: sel.series.id });
+        if (selected !== sel) return; // closed or switched while loading
+        st = keepStats(d.seriesState);
+        if (st?.finished) detailCache.set(sel.series.id, st);
+        sel.waitingAt = st?.started ? 0 : Date.now();
+      }
     }
-    if (selected.game === "dota2") window.ODFallback.consider([{ s: selected.series, st }]);
-    else if (!selected.series.cito) window.Cito.consider([{ s: selected.series, st }], selected.game);
-    const shown = shownState(selected.series, st, selected.game);
+    if (sel.game === "dota2") window.ODFallback.consider([{ s: sel.series, st }]);
+    else if (!sel.series.cito) window.Cito.consider([{ s: sel.series, st }], sel.game);
+    const shown = shownOrPre(sel.series, st, sel.game);
     if (!shown) throw new Error("No stats available for this match yet");
-    lastDetail.set(selected.series.id, { st, at: new Date() });
-    if (!selected.series.cito) persistLive();
-    checkSounds(selected.series.id, shown, selected.game);
+    lastDetail.set(sel.series.id, { st, at: new Date() });
+    if (!sel.series.cito) persistLive();
+    checkSounds(sel.series.id, shown, sel.game);
+    followLive(shown);
     list.replaceChildren(renderDetail(shown));
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (err) {
-    const prev = lastDetail.get(selected.series.id);
-    const shownPrev = prev && shownState(selected.series, prev.st, selected.game);
+    if (selected !== sel) return;
+    const prev = lastDetail.get(sel.series.id);
+    const shownPrev = prev && shownOrPre(sel.series, prev.st, sel.game);
     if (shownPrev) {
       // Keep showing the last good stats instead of an error; the next poll retries.
       const view = renderDetail(shownPrev);
@@ -1361,7 +1406,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 // ---- OpenDota overlay (Dota 2 only) ----
 // Poll OpenDota only while a Dota 2 series is live or about to start, or its match is open.
 window.ODOverlay.want = () => {
-  if (selected) return selected.game === "dota2" && !lastDetail.get(selected.series.id)?.st?.finished;
+  if (selected) {
+    const st = lastDetail.get(selected.series.id)?.st;
+    return selected.game === "dota2" && !st?.finished && (!!st?.started || startsSoon(selected.series)); // not hours before the start
+  }
   if (active !== "dota2") return false;
   const now = Date.now();
   return lastRows.some((r) => r.k === "live" || r.k === "live?" || (r.k === "upcoming" && new Date(r.s.startTimeScheduled) - now < 20 * 60e3));
@@ -1371,9 +1419,10 @@ window.ODOverlay.onChange = () => {
     if (selected.game !== "dota2") return;
     const prev = lastDetail.get(selected.series.id);
     if (!prev) return refreshDetail(); // nothing was shown yet; OpenDota's data may fill it now
-    const shown = shownState(selected.series, prev.st, selected.game);
+    const shown = shownOrPre(selected.series, prev.st, selected.game);
     if (!shown) return;
     checkSounds(selected.series.id, shown, selected.game);
+    followLive(shown);
     $("#list").replaceChildren(renderDetail(shown));
   } else if (active === "dota2") renderRows();
 };
@@ -1394,7 +1443,8 @@ window.ODOverlay.start();
 window.Cito.want = () => {
   if (selected) {
     if (selected.series.cito) return "valorant";
-    return selected.game === "cs2" && !lastDetail.get(selected.series.id)?.st?.finished ? "cs2" : null;
+    const st = lastDetail.get(selected.series.id)?.st;
+    return selected.game === "cs2" && !st?.finished && (!!st?.started || startsSoon(selected.series)) ? "cs2" : null;
   }
   if (active === "valorant") return "valorant";
   if (active !== "cs2") return null;
@@ -1407,10 +1457,11 @@ window.Cito.onChange = () => {
     const prev = lastDetail.get(selected.series.id);
     if (!prev) return refreshDetail();
     const base = selected.series.cito ? window.Cito.stateFor(selected.series) : prev.st;
-    const shown = base && shownState(selected.series, base, selected.game);
+    const shown = shownOrPre(selected.series, base, selected.game);
     if (!shown) return;
     if (selected.series.cito) lastDetail.set(selected.series.id, { st: base, at: new Date() });
     checkSounds(selected.series.id, shown, selected.game);
+    followLive(shown);
     $("#list").replaceChildren(renderDetail(shown));
   } else if (active === "valorant" && !gridReady.has("valorant") && !lastRows.length) return; // wait for GRID's list so no match shows twice
   else if (active === "cs2" || active === "valorant") renderRows();
