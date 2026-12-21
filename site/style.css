@@ -210,7 +210,7 @@ table.stats.box td.txt:not(:first-child), table.stats.box th.txt:not(:first-chil
 /* ===== Home page (match list): modern layout ===== */
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 body.home { --line:color-mix(in srgb, var(--muted) 28%, transparent); }
-body.home .topnav { align-items:center; gap:4px; padding:10px 20px; margin:0; border-bottom:1px solid var(--line); background:var(--card); }
+body.home .topnav { flex-wrap:wrap; align-items:center; gap:4px; padding:10px 20px; margin:0; border-bottom:1px solid var(--line); background:var(--card); }
 body.home .topnav a { border-radius:8px; padding:7px 14px; font-size:.92rem; }
 body.home .topnav a.on { background:var(--bg); box-shadow:none; color:var(--fg); }
 body.home .topnav a:hover { background:var(--bg); }

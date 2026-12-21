@@ -1,6 +1,9 @@
 const { WORKER_URL, POLL_MS } = window.CONFIG;
 const DETAIL_POLL_MS = window.CONFIG.DETAIL_POLL_MS ?? 10000;
 const Q = window.QUERIES;
+// Dev-only extras (the OpenDota on/off toggle, the OpenDota status line and the explorer links) show only when the
+// page is served by the dev Worker, which sets ENV to "dev" in config.js. The public site never does.
+const DEV = window.CONFIG.ENV === "dev";
 // Riot Open Access allows 120 requests per series per hour, so poll an open match at most once a minute.
 const VALORANT_DETAIL_POLL_MS = Math.max(DETAIL_POLL_MS, 60000);
 const GAMES = {
@@ -247,7 +250,7 @@ function card(series, state, onOpen, pending = false) {
     });
   }
   c.append(foot);
-  if (active === "dota2" && live) c.append(odStatusLine(series, state)); // TEMP
+  if (DEV && active === "dota2" && live) c.append(odStatusLine(series, state));
   return c;
 }
 
@@ -324,7 +327,7 @@ function syncToolbar() {
   // The sound button belongs to the open match, so it only shows in the match view.
   document.querySelectorAll("[data-sound-toggle]").forEach((b) => { b.hidden = !selected; });
   document.querySelectorAll("[data-od-toggle]").forEach((b) => {
-    b.hidden = active !== "dota2";
+    b.hidden = !DEV || active !== "dota2";
     b.textContent = "OpenDota: " + (window.ODOverlay.on ? "On" : "Off");
     b.setAttribute("aria-pressed", String(window.ODOverlay.on));
   });
@@ -967,7 +970,7 @@ function renderDetail(st) {
     cap.append(foot);
   }
   wrap.append(cap);
-  if (game === "dota2" && !st.finished) wrap.append(odStatusLine(selected.series, st)); // TEMP, outside the captured image
+  if (DEV && game === "dota2" && !st.finished) wrap.append(odStatusLine(selected.series, st)); // outside the captured image
   return wrap;
 }
 
@@ -1432,6 +1435,7 @@ window.ODOverlay.onChange = () => {
   } else if (active === "dota2") renderRows();
 };
 window.ODFallback.onChange = window.ODOverlay.onChange;
+document.querySelectorAll("[data-dev-only]").forEach((e) => { e.hidden = !DEV; });
 document.querySelectorAll("[data-od-toggle]").forEach((b) =>
   b.addEventListener("click", () => {
     window.ODOverlay.set(!window.ODOverlay.on);

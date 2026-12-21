@@ -9,7 +9,9 @@
   var MAX_AGE_COMP = 90; // seconds of feed-row age to add to the clock, at most
 
   var on = true;
-  try { on = localStorage.getItem(KEY) !== "0"; } catch (e) { /* storage may be blocked */ }
+  // The on/off toggle exists only on the dev Worker (config.js sets ENV there); everywhere else the overlay is always on.
+  var dev = !!(window.CONFIG && window.CONFIG.ENV === "dev");
+  if (dev) { try { on = localStorage.getItem(KEY) !== "0"; } catch (e) { /* storage may be blocked */ } }
 
   var feed = [];
   var feedAt = 0;

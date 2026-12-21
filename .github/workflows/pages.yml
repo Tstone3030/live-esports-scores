@@ -21,9 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # The explorers and the source-compare page are for the dev Worker only (it serves the whole site/ folder).
+      # They stay out of what the public site publishes.
+      - name: Leave out the dev-only pages
+        run: |
+          cp -r site _site
+          cd _site
+          rm -f explorer.html citoexplorer.html citoexplorer.js cito-endpoints.json odexplorer.html odexplorer.js compare.html compare.js
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
 
   # A separate job, so the uploaded artifact is registered before the deploy step looks for it.
   # (Deploying in the same job as the upload often failed with "No artifacts named github-pages".)
