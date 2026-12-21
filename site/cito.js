@@ -32,6 +32,7 @@
   var mapsLive = {}; // cs2 match id -> maps of a match still being played (kept in memory only; the maps that have ended are final)
   var snapKept = {}; // cs2 match id -> end-of-map snapshots from the Worker (kept in memory only, they are replaced by indexed stats)
   var cs2Live = [], valLive = [], cs2Past = [], valPast = [], valUp = [];
+  var playing = {}; // "match id:map index" -> a Cito-only map that has shown a sign of play (in memory only)
   var cs2LiveAt = 0, valLiveAt = 0, cs2PastAt = 0, valPastAt = 0, valUpAt = 0;
   // Valorant's finished and upcoming lists are kept between visits, so the tab can show them at once. The times stay 0,
   // so the first poll still fetches fresh lists straight away; the live feed is never kept (it is only good for seconds).
@@ -148,6 +149,14 @@
     // Between maps Cito's live row keeps describing the map that just ended (its map name, round and score), so
     // don't start the next map from it. Its score is decided, or it matches a map Cito lists as completed.
     if (pending && staleRow(m, idx)) return st;
+    // A map only Cito knows about is shown once there is a sign it is being played: a running round timer, a round
+    // already won, or a round past the first. A map that is merely set up reads round 1, 0-0 with no timer, and may
+    // not start for a long while. Once shown it stays, so the gap between rounds (no timer) doesn't make it vanish.
+    if (pending) {
+      var playKey = m.id + ":" + idx;
+      if (m.left > 0 || m.m1 + m.m2 > 0 || m.round > 1) playing[playKey] = true;
+      if (!playing[playKey]) return st;
+    }
     if (!pending && m.map && g.map && g.map.name && cleanMap(m.map) !== cleanMap(g.map.name)) return st; // not the same map: leave it
     var base = g;
     if (pending) {
