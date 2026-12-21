@@ -40,6 +40,28 @@ const statsStub = (env) => env.STATS.get(env.STATS.idFromName("main"));
 
 // Fire-and-forget usage counting. It must never slow down or break a proxied request, so every
 // failure (including the free plan's daily Durable Object limit) is swallowed.
+// Reads one signed Cito delivery: the parsed event, or the 401/413 answer to send back.
+async function readCitoHook(request, env, ctx, secret, rejectedMetric) {
+  const raw = await request.arrayBuffer();
+  if (raw.byteLength > 200_000) return new Response("Body too large", { status: 413 });
+  const sig = request.headers.get("X-Cito-Signature") ?? "";
+  let ok = false;
+  if (/^[0-9a-f]{64}$/.test(sig)) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const bytes = Uint8Array.from(sig.match(/../g).map((h) => parseInt(h, 16)));
+    ok = await crypto.subtle.verify("HMAC", key, bytes, raw); // constant-time
+  }
+  let ev = null;
+  if (ok) { try { ev = JSON.parse(new TextDecoder().decode(raw)); } catch { ok = false; } }
+  const stamp = request.headers.get("X-Cito-Timestamp") ?? "";
+  const sent = Date.parse(stamp);
+  if (!ok || !ev || stamp !== ev.timestamp || !Number.isFinite(sent) || Math.abs(Date.now() - sent) > 300_000) {
+    track(env, ctx, request, { [rejectedMetric]: 1 }, false);
+    return new Response("Invalid signature", { status: 401 });
+  }
+  return ev;
+}
+
 function track(env, ctx, request, counts, withVisitor = true) {
   if (!env.STATS) return;
   ctx.waitUntil((async () => {
@@ -177,25 +199,24 @@ export default {
       if (!env.CITO_WEBHOOK_SECRET || !env.CITO_API_KEY || !env.STATS) {
         return new Response("Cito webhooks are not configured on the Worker", { status: 503 });
       }
-      const raw = await request.arrayBuffer();
-      if (raw.byteLength > 200_000) return new Response("Body too large", { status: 413 });
-      const sig = request.headers.get("X-Cito-Signature") ?? "";
-      let ok = false;
-      if (/^[0-9a-f]{64}$/.test(sig)) {
-        const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CITO_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-        const bytes = Uint8Array.from(sig.match(/../g).map((h) => parseInt(h, 16)));
-        ok = await crypto.subtle.verify("HMAC", key, bytes, raw); // constant-time
-      }
-      let ev = null;
-      if (ok) { try { ev = JSON.parse(new TextDecoder().decode(raw)); } catch { ok = false; } }
-      const stamp = request.headers.get("X-Cito-Timestamp") ?? "";
-      const sent = Date.parse(stamp);
-      if (!ok || !ev || stamp !== ev.timestamp || !Number.isFinite(sent) || Math.abs(Date.now() - sent) > 300_000) {
-        track(env, ctx, request, { hook_rejected: 1 }, false);
-        return new Response("Invalid signature", { status: 401 });
-      }
+      const ev = await readCitoHook(request, env, ctx, env.CITO_WEBHOOK_SECRET, "hook_rejected");
+      if (ev instanceof Response) return ev;
       if (request.headers.get("X-Cito-Test") === "true") track(env, ctx, request, { hook_tests: 1 }, false);
       else ctx.waitUntil(statsStub(env).citoHook(ev).catch(() => {}));
+      return new Response("ok");
+    }
+
+    // ---- Cito live webhook (test): a second webhook with its own secret, for the round-level events
+    // (round started, bomb planted, score and live state). It only logs what arrives, so the content and
+    // speed can be checked on the dashboard. It makes no Cito calls and nothing here reaches the site. ----
+    if (request.method === "POST" && url.pathname === "/cito/live-hook") {
+      if (!env.CITO_LIVE_WEBHOOK_SECRET || !env.STATS) {
+        return new Response("The Cito live webhook is not configured on the Worker", { status: 503 });
+      }
+      const ev = await readCitoHook(request, env, ctx, env.CITO_LIVE_WEBHOOK_SECRET, "live_hook_rejected");
+      if (ev instanceof Response) return ev;
+      if (request.headers.get("X-Cito-Test") === "true") track(env, ctx, request, { live_hook_tests: 1 }, false);
+      else ctx.waitUntil(statsStub(env).citoLiveHook(ev).catch(() => {}));
       return new Response("ok");
     }
 

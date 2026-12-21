@@ -126,6 +126,9 @@ const valMatchIsFinal = (m) =>
   /^completed$/i.test(m.status ?? "") && (m.games ?? []).length > 0 && m.games.every((g) => (g.players ?? []).length >= 8);
 
 // ---- Cito webhooks: end-of-map CS2 stats snapshots ----
+const LIVE_HOOK_LOG_MAX = 60; // live webhook (test): deliveries kept for the dashboard
+const LIVE_HOOK_SAMPLE_MAX = 3000; // ...and characters kept of a sample payload
+const LIVE_HOOK_TYPES_MAX = 12; // ...and event types counted separately
 const HOOK_SEEN_MAX = 400; // event ids remembered, to skip repeats (Cito retries reuse the id)
 const SNAP_EVERY_ROUNDS = 4;
 const CITO_LIVE_MAPS_MS = 60_000; // a live match's map list is shared for this long
@@ -170,6 +173,8 @@ export class Stats extends DurableObject {
     this.pro = null; // { at, body } shared recent-pro-matches copy
     this.inflightData = new Map(); // key -> promise, so simultaneous viewers share one call
     this.hookSeen = []; // recent webhook event ids
+    this.lh = null; // live webhook (test) log, loaded when first needed
+    this.lhDirty = false;
     this.ci = {}; // Cito: key -> { at, body } shared copies of the live feeds and recent-match lists
     this.ciUsed = { day: "", n: 0 };
     this.ciBackoffUntil = 0;
@@ -216,6 +221,7 @@ export class Stats extends DurableObject {
 
   flush() {
     this.lastFlush = Date.now();
+    if (this.lhDirty && this.lh) { this.lhDirty = false; this.keep("livehook", JSON.stringify(this.lh)); } // kept at most every 30 s, not per event
     if (!this.buf.size && !this.pendingVisitors.length) return;
     const buf = this.buf;
     const visitors = this.pendingVisitors;
@@ -602,6 +608,47 @@ export class Stats extends DurableObject {
     this.keep("hooklog", JSON.stringify(log));
   }
 
+  // ---- Cito live webhook (test): logs the round-level events, makes no Cito calls ----
+
+  lhGet() {
+    if (!this.lh) {
+      try { this.lh = JSON.parse(this.persisted("livehook", 0) ?? "null"); } catch { this.lh = null; }
+      this.lh ??= { since: Date.now(), log: [], counts: {}, samples: {} };
+    }
+    return this.lh;
+  }
+
+  // One verified delivery: when it arrived, how long after the event it happened, the few fields that matter
+  // for a round timer, and the first and latest payload of each event type (cut short) to see their shape.
+  async citoLiveHook(ev) {
+    const lh = this.lhGet();
+    const raw = String(ev.event_type ?? ev.event ?? "");
+    let type = /^[a-z0-9_.]{1,40}$/.test(raw) ? raw : "unknown";
+    if (!(type in lh.counts) && Object.keys(lh.counts).length >= LIVE_HOOK_TYPES_MAX) type = "other";
+    const d = ev.data?.data ?? ev.data ?? {};
+    const now = Date.now();
+    const eventAt = Date.parse(d.timestamp ?? "");
+    const sentAt = Date.parse(ev.timestamp ?? "");
+    const info = {};
+    for (const k of ["round_number", "current_round", "round_time_seconds", "bomb_planted", "site", "score", "winner", "reason", "map", "current_map"]) {
+      if (d[k] !== undefined) info[k] = d[k];
+    }
+    lh.log.unshift({
+      t: now, type, match: String(ev.match_id ?? ev.data?.matchId ?? "").slice(0, 40),
+      lag: Number.isFinite(eventAt) ? now - eventAt : null, // from the event itself to this Worker
+      sent: Number.isFinite(sentAt) ? now - sentAt : null, // from Cito sending it to this Worker
+      info: JSON.stringify(info).slice(0, 240),
+    });
+    if (lh.log.length > LIVE_HOOK_LOG_MAX) lh.log.length = LIVE_HOOK_LOG_MAX;
+    lh.counts[type] = (lh.counts[type] ?? 0) + 1;
+    const body = JSON.stringify(ev).slice(0, LIVE_HOOK_SAMPLE_MAX);
+    const smp = (lh.samples[type] ??= { first: { at: now, body } });
+    smp.last = { at: now, body };
+    this.lhDirty = true;
+    this.add("live_hooks");
+    this.maybeFlush();
+  }
+
   snapshotFor(matchId) {
     const raw = this.persisted("snap:" + matchId, 0);
     return raw ? JSON.parse(raw) : { maps: {} };
@@ -750,6 +797,7 @@ export class Stats extends DurableObject {
         keySet: !!this.env.CITO_API_KEY,
         hooks: this.hookLogGet().slice(0, 40),
         snapshots: this.recentSnapshots(),
+        liveHooks: this.lhGet(),
       },
     };
   }

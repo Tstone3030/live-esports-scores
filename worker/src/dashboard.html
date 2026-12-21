@@ -60,6 +60,9 @@
   td.ok { color:var(--od); } td.warnc { color:var(--warn); } td.badc { color:var(--bad); }
   h3 { font-size:13px; margin:14px 0 6px; }
   .note { color:var(--muted); font-size:12px; margin-top:8px; }
+  details { margin-top:8px; }
+  summary { cursor:pointer; font-size:13px; }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:11px; background:rgba(127,127,127,.12); border-radius:6px; padding:8px; margin:6px 0 0; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -99,6 +102,12 @@
       <h2>Cito webhooks and snapshots</h2>
       <div class="cards" id="hook-cards"></div>
       <div id="hook-body"></div>
+    </div>
+
+    <div class="panel" id="live-hooks-panel">
+      <h2>Cito live webhook (test)</h2>
+      <div class="cards" id="lh-cards"></div>
+      <div id="lh-body"></div>
     </div>
 
     <div class="panel">
@@ -149,7 +158,7 @@
       .catch(function () { showLogin("Couldn't reach the Worker."); });
   }
 
-  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "cito_calls_explore", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
+  var METRICS = ["requests", "cache_hits", "grid_calls", "riot_calls", "opendota_calls", "cito_calls", "cito_webhooks", "cito_calls_live", "cito_calls_snap", "cito_calls_past", "cito_calls_detail", "cito_calls_explore", "hook_round", "hook_map", "hook_match", "hook_other", "hook_dupes", "hook_tests", "hook_rejected", "live_hooks", "live_hook_tests", "live_hook_rejected", "snap_round", "snap_final_exact", "snap_final_short", "snap_missed", "upstream_errors", "blocked_requests", "cap_blocked"];
   function blank() { var o = {}; METRICS.forEach(function (m) { o[m] = 0; }); return o; }
   function addInto(o, src) { METRICS.forEach(function (m) { o[m] += (src && src[m]) || 0; }); }
   function fmt(n) { return Number(n || 0).toLocaleString(); }
@@ -233,6 +242,42 @@
     $("hook-body").innerHTML = html;
   }
 
+  // The second webhook, which only logs: what arrives, how soon after the event, and the first and latest payload of each type.
+  function liveHooks(tot) {
+    var lh = (data.cito || {}).liveHooks || { log: [], counts: {}, samples: {} }, log = lh.log || [], last = log[0];
+    var lags = log.map(function (e) { return e.lag; }).filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
+    var med = lags.length ? lags[Math.floor(lags.length / 2)] : null, max = lags.length ? lags[lags.length - 1] : null;
+    var secs = function (ms) { return ms == null ? "n/a" : (ms / 1000).toFixed(1) + " s"; };
+    $("lh-cards").innerHTML =
+      card("Last delivery", last ? ago(last.t) : "none yet", last ? esc(last.type) + " · " + esc(last.match) : "turn the webhook on in Cito and wait for a live CS2 match") +
+      card("Received", fmt(tot.live_hooks), "verified deliveries in the range chosen above") +
+      card("Typical delay", secs(med), "median, event to Worker, of the last " + lags.length + " deliveries") +
+      card("Slowest delay", secs(max), "same deliveries") +
+      card("Rejected", fmt(tot.live_hook_rejected), "bad signature, stale, or the secret is not set") +
+      card("Tests", fmt(tot.live_hook_tests), "test deliveries from Cito");
+    var html = "", types = Object.keys(lh.counts || {}).sort(function (x, y) { return lh.counts[y] - lh.counts[x]; });
+    html += "<h3>Events seen</h3>";
+    if (!types.length) html += '<p class="note">Nothing yet. Events received since ' + (lh.since ? new Date(lh.since).toLocaleString() : "the webhook was set up") + " are counted here.</p>";
+    else html += '<div class="scroll"><table class="left"><thead><tr><th>Event</th><th>Received</th></tr></thead><tbody>' + types.map(function (t) {
+      return "<tr><td>" + esc(t) + "</td><td>" + fmt(lh.counts[t]) + "</td></tr>";
+    }).join("") + "</tbody></table></div>";
+    html += "<h3>Recent deliveries</h3>";
+    if (!log.length) html += '<p class="note">No deliveries yet.</p>';
+    else html += '<div class="scroll"><table class="left"><thead><tr><th>When</th><th>Event</th><th>Match</th><th>Delay</th><th>Fields</th></tr></thead><tbody>' + log.slice(0, 40).map(function (e) {
+      return "<tr><td>" + ago(e.t) + "</td><td>" + esc(e.type) + "</td><td>" + esc(e.match) + "</td><td>" + secs(e.lag) + "</td><td>" + esc(e.info) + "</td></tr>";
+    }).join("") + "</tbody></table></div>";
+    html += "<h3>Sample payloads</h3>";
+    if (!types.length) html += '<p class="note">Appear after the first delivery of each event type.</p>';
+    else html += types.map(function (t) {
+      var s = (lh.samples || {})[t];
+      if (!s) return "";
+      return "<details><summary>" + esc(t) + "</summary><p class=\"note\">First seen " + ago(s.first.at) + ":</p><pre>" + esc(s.first.body) + "</pre>" +
+        (s.last && s.last.at !== s.first.at ? "<p class=\"note\">Latest, " + ago(s.last.at) + ":</p><pre>" + esc(s.last.body) + "</pre>" : "") + "</details>";
+    }).join("");
+    html += '<p class="note">This webhook only logs. The site does not use it yet. A payload is cut off after 3,000 characters. Delay is measured from the time stamp inside the event, so a clock difference of a second or so is possible.</p>';
+    $("lh-body").innerHTML = html;
+  }
+
   function card(k, v, n) { return '<div class="card"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (n ? '<div class="n">' + n + '</div>' : "") + "</div>"; }
 
   function gauge(label, used, cap, hint) {
@@ -300,6 +345,7 @@
       gauge("Cito calls, last 30 days", cito30(), 250000, "Pro plan allowance. The Cito dashboard has the exact figure for your billing period.") +
       gauge("Worker requests today (free plan limit)", today.requests, 100000, "Cloudflare's free plan allows 100,000 requests a day across the Worker.");
     hooks(tot);
+    liveHooks(tot);
     $("chart-title").textContent = "Calls to data providers, per " + (range === "day" ? "hour" : "day");
     $("chart").innerHTML = chart(bs);
     var showVis = range !== "day";
