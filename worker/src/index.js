@@ -31,7 +31,7 @@ function cors(env, request) {
     "Access-Control-Allow-Origin": ok ? (allowed === "*" ? "*" : origin) : "null",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    "Access-Control-Expose-Headers": "X-Data-Note",
+    "Access-Control-Expose-Headers": "X-Data-Note, Retry-After",
     "Vary": "Origin",
   };
 }
@@ -413,6 +413,6 @@ export default {
       return new Response("Upstream request failed", { status: 502, headers });
     }
     track(env, ctx, request, r.counts);
-    return new Response(r.text, { status: r.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
+    return new Response(r.text, { status: r.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.retry ? { "Retry-After": String(r.retry) } : {}), ...headers } });
   },
 };
