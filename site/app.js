@@ -23,6 +23,7 @@ let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central 
 // A small notice while requests wait for the Worker's call budget to refill.
 let busyWaits = 0;
 function busyNote(on) {
+  document.body.classList.toggle("is-busy", !!on); // the grey placeholders show the message too while this is on
   let n = document.getElementById("busy-note");
   if (on && !n) {
     n = el("div", "busy-note", "Busy \u2014 retrying shortly\u2026");
@@ -447,7 +448,7 @@ function showCachedOrLoading() {
 function skeleton() {
   const sec = el("section", "group");
   const head = el("h2", "group-head");
-  head.append(el("span", "group-title", "Loading matches"));
+  head.append(el("span", "group-title", "Loading matches"), el("span", "sk-busy", "Busy \u2014 retrying shortly\u2026"));
   const cards = el("div", "cards");
   for (let i = 0; i < 6; i++) {
     const c = el("div", "sk");
@@ -1059,7 +1060,9 @@ function openDetail(series, push = true) {
     const box = el("div", "detail");
     box.setAttribute("role", "status");
     box.setAttribute("aria-label", "Loading the match");
-    box.append(back, el("div", "sk detail-sk"));
+    const sk = el("div", "sk detail-sk");
+    sk.append(el("p", "sk-busy", "Busy \u2014 retrying shortly\u2026"));
+    box.append(back, sk);
     list.replaceChildren(box);
   }, 300);
   start();
