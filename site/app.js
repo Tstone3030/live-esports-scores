@@ -20,6 +20,24 @@ let active = "dota2";
 let timer;
 let titleIds = null; // { dota2: "id", cs2: "id" } - resolved once from Central Data
 
+// A small notice while requests wait for the Worker's call budget to refill.
+let busyWaits = 0;
+function busyNote(on) {
+  let n = document.getElementById("busy-note");
+  if (on && !n) {
+    n = el("div", "busy-note", "Busy \u2014 retrying shortly\u2026");
+    n.id = "busy-note";
+    n.setAttribute("role", "status");
+    document.body.append(n);
+  } else if (!on && n) n.remove();
+}
+async function busyWait(seconds) {
+  busyWaits++;
+  busyNote(true);
+  await new Promise((r) => setTimeout(r, seconds * 1000));
+  if (--busyWaits <= 0) busyNote(false);
+}
+
 async function gql(path, query, variables = {}, attempt = 0) {
   let res, json;
   try {
@@ -35,12 +53,19 @@ async function gql(path, query, variables = {}, attempt = 0) {
     throw err;
   }
   if (!res.ok || !json) {
-    // Rate limit or upstream hiccup: retry once after a short pause.
-    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
+    // Busy (the Worker's call budget or a provider limit): wait as long as the Worker says, up to twice,
+    // with a small "busy" notice, since the budget refills over about a minute.
+    if (res.status === 429 && attempt < 2) {
+      const hint = Number(json?.errors?.[0]?.extensions?.retryAfter) || Number(res.headers.get("Retry-After")) || 0;
+      await busyWait(Math.min(15, Math.max(2, hint || 3 * (attempt + 1))));
+      return gql(path, query, variables, attempt + 1);
+    }
+    // Upstream hiccup: retry once after a short pause.
+    if (res.status >= 500 && attempt < 1) {
       await new Promise((r) => setTimeout(r, 1500));
       return gql(path, query, variables, attempt + 1);
     }
-    throw new Error(`${path} ${res.status}`);
+    throw new Error(res.status === 429 ? "Busy: too many requests right now. Try again in a few seconds." : `${path} ${res.status}`);
   }
   if (json.errors) {
     // GRID can return usable data alongside errors (e.g. a field not ready for a game that

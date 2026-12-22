@@ -171,7 +171,7 @@
         var t = now - i * 3600000;
         k = new Date(t).toISOString().slice(0, 13);
         var b = blank(); addInto(b, data.hours[k]);
-        out.push({ key: k, label: new Date(t).toLocaleTimeString([], { hour: "numeric" }), m: b });
+        out.push({ key: k, label: new Date(t).toLocaleTimeString([], { hour: "numeric" }), m: b, peak: (data.hours[k] || {}).grid_peak || 0 });
       }
     } else {
       var n = range === "week" ? 7 : 30;
@@ -179,8 +179,9 @@
         var d = new Date(now - i * 86400000);
         k = d.toISOString().slice(0, 10);
         var m = blank();
-        Object.keys(data.hours).forEach(function (h) { if (h.slice(0, 10) === k) addInto(m, data.hours[h]); });
-        out.push({ key: k, label: d.toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" }), m: m, visitors: data.visitors[k] || 0 });
+        var pk = 0;
+        Object.keys(data.hours).forEach(function (h) { if (h.slice(0, 10) === k) { addInto(m, data.hours[h]); pk = Math.max(pk, data.hours[h].grid_peak || 0); } });
+        out.push({ key: k, label: d.toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" }), m: m, visitors: data.visitors[k] || 0, peak: pk });
       }
     }
     return out;
@@ -356,11 +357,11 @@
     $("chart").innerHTML = chart(bs);
     var showVis = range !== "day";
     var rows = bs.slice().reverse().map(function (b) {
-      return "<tr><td>" + b.label + "</td><td>" + fmt(b.m.requests) + "</td><td>" + fmt(b.m.grid_calls) + "</td><td>" + fmt(b.m.riot_calls) + "</td><td>" + fmt(b.m.opendota_calls) + "</td><td>" + fmt(b.m.cito_calls) + "</td><td>" + fmt(b.m.cache_hits) + "</td><td>" + fmt(b.m.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(b.visitors) + "</td>" : "") + "</tr>";
+      return "<tr><td>" + b.label + "</td><td>" + fmt(b.m.requests) + "</td><td>" + fmt(b.m.grid_calls) + "</td><td>" + (b.peak ? fmt(b.peak) : "\u2013") + "</td><td>" + fmt(b.m.riot_calls) + "</td><td>" + fmt(b.m.opendota_calls) + "</td><td>" + fmt(b.m.cito_calls) + "</td><td>" + fmt(b.m.cache_hits) + "</td><td>" + fmt(b.m.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(b.visitors) + "</td>" : "") + "</tr>";
     }).join("");
     $("table").innerHTML =
-      "<thead><tr><th>" + (range === "day" ? "Hour" : "Day") + "</th><th>Requests</th><th>GRID</th><th>Riot</th><th>OpenDota</th><th>Cito</th><th>Cache hits</th><th>Errors</th>" + (showVis ? "<th>Visitors</th>" : "") + "</tr></thead><tbody>" + rows + "</tbody>" +
-      "<tfoot><tr><td>Total</td><td>" + fmt(tot.requests) + "</td><td>" + fmt(tot.grid_calls) + "</td><td>" + fmt(tot.riot_calls) + "</td><td>" + fmt(tot.opendota_calls) + "</td><td>" + fmt(tot.cito_calls) + "</td><td>" + fmt(tot.cache_hits) + "</td><td>" + fmt(tot.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(vis) + "</td>" : "") + "</tr></tfoot>";
+      "<thead><tr><th>" + (range === "day" ? "Hour" : "Day") + "</th><th>Requests</th><th>GRID</th><th title=\"Most GRID calls inside any one minute\">Peak/min</th><th>Riot</th><th>OpenDota</th><th>Cito</th><th>Cache hits</th><th>Errors</th>" + (showVis ? "<th>Visitors</th>" : "") + "</tr></thead><tbody>" + rows + "</tbody>" +
+      "<tfoot><tr><td>Total</td><td>" + fmt(tot.requests) + "</td><td>" + fmt(tot.grid_calls) + "</td><td>" + fmt(Math.max.apply(null, bs.map(function (b) { return b.peak || 0; }).concat(0))) + "</td><td>" + fmt(tot.riot_calls) + "</td><td>" + fmt(tot.opendota_calls) + "</td><td>" + fmt(tot.cito_calls) + "</td><td>" + fmt(tot.cache_hits) + "</td><td>" + fmt(tot.upstream_errors) + "</td>" + (showVis ? "<td>" + fmt(vis) + "</td>" : "") + "</tr></tfoot>";
     $("note").textContent = "Visitors are an estimate: a daily-changing hash of each visitor's address and browser, with the address itself never stored. Counts can miss a few seconds of activity if the counter restarts. " + fmt(upstream) + " upstream calls in this range.";
     document.querySelectorAll("[data-range]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-range") === range)); });
   }

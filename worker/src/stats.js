@@ -185,6 +185,8 @@ export class Stats extends DurableObject {
     this.gridCalls = { g: [], r: [] }; // when the last upstream GRID / Riot calls were made (a minute's worth)
     this.gridPeak = null; // busiest minute of GRID calls today: { day, n }, loaded when first needed
     this.gridPeakDirty = false;
+    this.hourPeak = { hour: "", n: 0 }; // busiest minute of GRID calls in the current hour, written to the hourly table
+    this.hourPeakDirty = false;
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS hourly (hour TEXT NOT NULL, metric TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, metric))"
@@ -229,6 +231,7 @@ export class Stats extends DurableObject {
 
   flush() {
     this.lastFlush = Date.now();
+    if (this.hourPeakDirty && this.hourPeak.n) { this.hourPeakDirty = false; this.upsertMax(this.hourPeak.hour, "grid_peak", this.hourPeak.n); }
     if (this.gridPeakDirty && this.gridPeak) { this.gridPeakDirty = false; this.keep("gridpeak", JSON.stringify(this.gridPeak)); }
     if (this.lhDirty && this.lh) { this.lhDirty = false; this.keep("livehook", JSON.stringify(this.lh)); } // kept at most every 30 s, not per event
     if (!this.buf.size && !this.pendingVisitors.length) return;
@@ -249,6 +252,14 @@ export class Stats extends DurableObject {
   upsert(hour, metric, n) {
     this.sql.exec(
       "INSERT INTO hourly (hour, metric, n) VALUES (?, ?, ?) ON CONFLICT (hour, metric) DO UPDATE SET n = n + excluded.n",
+      hour, metric, n
+    );
+  }
+
+  // Like upsert, but keeps the largest value instead of adding (used for "busiest minute" figures).
+  upsertMax(hour, metric, n) {
+    this.sql.exec(
+      "INSERT INTO hourly (hour, metric, n) VALUES (?, ?, ?) ON CONFLICT (hour, metric) DO UPDATE SET n = MAX(n, excluded.n)",
       hour, metric, n
     );
   }
@@ -492,7 +503,8 @@ export class Stats extends DurableObject {
     if (!this.gridAllow(riot)) {
       const counts = { requests: 1, grid_throttled: 1 };
       if (hit && now - hit.exp < GRID_STALE_MS) return { status: hit.status, text: hit.text, counts, stale: true };
-      return { status: 429, text: JSON.stringify({ errors: [{ message: "Busy: too many requests to the data provider. Try again in a few seconds." }] }), counts };
+      const retry = this.gridWait(riot); // when the oldest call in the minute leaves the window, so a slot frees up
+      return { status: 429, text: JSON.stringify({ errors: [{ message: "Busy: too many requests to the data provider. Try again in a few seconds.", extensions: { retryAfter: retry } }] }), counts, retry };
     }
     flight = this.gridFetch(key, upstream, apiKey, body);
     this.gridFlight.set(key, flight);
@@ -513,6 +525,11 @@ export class Stats extends DurableObject {
     if (!riot) this.notePeak(calls.length);
     return true;
   }
+  // Seconds until the next GRID / Riot call would be allowed again (at least 1).
+  gridWait(riot) {
+    const calls = this.gridCalls[riot ? "r" : "g"];
+    return calls.length ? Math.max(1, Math.ceil((calls[0] + 60_000 - Date.now()) / 1000)) : 1;
+  }
   // The most GRID calls seen inside any one minute today. Kept so the dashboard can show it; it survives a restart.
   peakGet() {
     if (!this.gridPeak) {
@@ -525,6 +542,9 @@ export class Stats extends DurableObject {
   notePeak(n) {
     const p = this.peakGet();
     if (n > p.n) { p.n = n; this.gridPeakDirty = true; this.maybeFlush(); }
+    const hour = hourKey();
+    if (this.hourPeak.hour !== hour) this.hourPeak = { hour, n: 0 };
+    if (n > this.hourPeak.n) { this.hourPeak.n = n; this.hourPeakDirty = true; this.maybeFlush(); }
   }
 
   // GRID calls in the last 60 seconds, the budget for them, and today's busiest minute.
