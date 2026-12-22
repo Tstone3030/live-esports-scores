@@ -398,6 +398,10 @@ table.stats.box th:not(:first-child), table.stats.box td:not(:first-child) { pad
 table.stats.box th.fill, table.stats.box td.fill { width:100%; padding:0; }
 
 .detail-sk { min-height:320px; margin-top:8px; }
+.sk-busy { display:none; margin:0; color:var(--muted); font-size:.9rem; }
+body.is-busy .sk-busy { display:block; }
+body.is-busy .detail-sk { align-items:center; justify-content:center; }
+body.is-busy .group-head .sk-busy { display:inline; margin-left:12px; }
 
 /* A match that hasn't started yet, opened to wait for its first round. */
 .chip.scheduled { background:color-mix(in srgb, var(--accent, var(--muted)) 18%, transparent); color:var(--accent, var(--muted)); }
