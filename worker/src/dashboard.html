@@ -330,6 +330,7 @@
     $("sub").textContent = "Showing the " + label + ". Days are UTC. Updated " + new Date(data.now).toLocaleTimeString() + ".";
     var upstream = tot.grid_calls + tot.riot_calls + tot.opendota_calls + tot.cito_calls;
     var hit = tot.requests ? Math.round((tot.cache_hits / tot.requests) * 100) : 0;
+    var gm = data.grid || { lastMinute: 0, perMinute: 18, peakToday: 0 };
     $("cards").innerHTML =
       card("Site requests", fmt(tot.requests), "to the Worker") +
       card("Visitors", range === "day" ? fmt(todayVisitors) : fmt(vis), range === "day" ? "unique today (UTC)" : "visitor-days (a person on 3 days counts 3)") +
@@ -340,6 +341,7 @@
       card("Cito webhooks", fmt(tot.cito_webhooks), "signed deliveries received") +
       card("Cache hit rate", hit + "%", fmt(tot.cache_hits) + " served from cache") +
       card("Upstream errors", fmt(tot.upstream_errors), tot.blocked_requests ? fmt(tot.blocked_requests) + " blocked (wrong origin)" : "") +
+      card("GRID calls / min", fmt(gm.lastMinute), "last 60 s \u00b7 peak " + fmt(gm.peakToday) + " today \u00b7 limit " + fmt(gm.perMinute)) +
       card("Abuse limits", fmt((tot.rate_limited || 0) + (tot.grid_throttled || 0) + (tot.admin_locked || 0)),
         fmt(tot.rate_limited || 0) + " rate limited · " + fmt(tot.grid_throttled || 0) + " GRID calls held back · " + fmt(tot.admin_failed || 0) + " wrong admin tokens (" + fmt(tot.admin_locked || 0) + " lockouts)");
     var od = data.openDota, ct = data.cito || { usedToday: 0, dailyCap: 8000, keySet: false };

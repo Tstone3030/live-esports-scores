@@ -183,6 +183,8 @@ export class Stats extends DurableObject {
     this.ciUsed = { day: "", n: 0 };
     this.ciBackoffUntil = 0;
     this.gridCalls = { g: [], r: [] }; // when the last upstream GRID / Riot calls were made (a minute's worth)
+    this.gridPeak = null; // busiest minute of GRID calls today: { day, n }, loaded when first needed
+    this.gridPeakDirty = false;
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS hourly (hour TEXT NOT NULL, metric TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, metric))"
@@ -227,6 +229,7 @@ export class Stats extends DurableObject {
 
   flush() {
     this.lastFlush = Date.now();
+    if (this.gridPeakDirty && this.gridPeak) { this.gridPeakDirty = false; this.keep("gridpeak", JSON.stringify(this.gridPeak)); }
     if (this.lhDirty && this.lh) { this.lhDirty = false; this.keep("livehook", JSON.stringify(this.lh)); } // kept at most every 30 s, not per event
     if (!this.buf.size && !this.pendingVisitors.length) return;
     const buf = this.buf;
@@ -507,7 +510,29 @@ export class Stats extends DurableObject {
     while (calls.length && calls[0] <= cutoff) calls.shift();
     if (calls.length >= limit) return false;
     calls.push(Date.now());
+    if (!riot) this.notePeak(calls.length);
     return true;
+  }
+  // The most GRID calls seen inside any one minute today. Kept so the dashboard can show it; it survives a restart.
+  peakGet() {
+    if (!this.gridPeak) {
+      try { this.gridPeak = JSON.parse(this.persisted("gridpeak", 0) ?? "null"); } catch { this.gridPeak = null; }
+      this.gridPeak ??= { day: dayKey(), n: 0 };
+    }
+    if (this.gridPeak.day !== dayKey()) this.gridPeak = { day: dayKey(), n: 0 };
+    return this.gridPeak;
+  }
+  notePeak(n) {
+    const p = this.peakGet();
+    if (n > p.n) { p.n = n; this.gridPeakDirty = true; this.maybeFlush(); }
+  }
+
+  // GRID calls in the last 60 seconds, the budget for them, and today's busiest minute.
+  gridMinute() {
+    const calls = this.gridCalls.g;
+    const cutoff = Date.now() - 60_000;
+    while (calls.length && calls[0] <= cutoff) calls.shift();
+    return { lastMinute: calls.length, perMinute: Number(this.env.GRID_PER_MINUTE) || GRID_PER_MINUTE, peakToday: this.peakGet().n };
   }
 
   // ---- admin lockout: a few wrong tokens from one visitor and they are locked out for a while ----
@@ -831,6 +856,7 @@ export class Stats extends DurableObject {
       now: Date.now(),
       hours,
       visitors,
+      grid: this.gridMinute(),
       openDota: {
         usedToday: this.usedToday(),
         dailyCap: Number(this.env.OPENDOTA_DAILY_CAP) || DEFAULT_DAILY_CAP,
