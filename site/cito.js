@@ -394,12 +394,15 @@
     var midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
     var live = Date.now() - valLiveAt <= FRESH_MS ? valLive : [];
+    var liveNow = {};
+    live.forEach(function (m) { liveNow[m.id] = true; });
     var seen = {};
     var rows = live.concat(valPast).filter(function (m) {
       if (seen[m.id]) return false;
       seen[m.id] = true;
       var at = Date.parse(m.starts);
-      return !(at && at < midnight.getTime()) && !covered(gridRows, m);
+      // Finished matches are only listed for today; one that is live stays however long ago it started (a Bo5 can cross midnight).
+      return (liveNow[m.id] || !(at && at < midnight.getTime())) && !covered(gridRows, m);
     }).map(function (m) {
       var st = stateFor(m);
       return { s: seriesFor(m), st: st, k: st.finished ? "final" : "live" };
