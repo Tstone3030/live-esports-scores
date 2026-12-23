@@ -210,7 +210,15 @@
     });
     // One left on each side, and GRID lists exactly who played this map: they are each other.
     var left = res.map(function (r, i) { return r ? -1 : i; }).filter(function (i) { return i >= 0; });
-    var avail = (gt.players || []).filter(function (x) { return x && x.id != null && x.name && !used[x.id]; });
+    var here = {};
+    odPlayers.forEach(function (p) { here[String(p.account_id)] = 1; });
+    // A GRID player we have seen under accounts that are all missing from this map didn't play it (a stand-in took their
+    // place, even if GRID's list for the map still names them), so they can't be who is left over.
+    var absent = function (id) {
+      var accs = Object.keys(al).filter(function (acc) { return String(al[acc].id) === String(id); });
+      return accs.length > 0 && accs.every(function (acc) { return !here[acc]; });
+    };
+    var avail = (gt.players || []).filter(function (x) { return x && x.id != null && x.name && !used[x.id] && !absent(x.id); });
     if (left.length === 1 && avail.length === 1) take(left[0], { id: avail[0].id, name: avail[0].name });
     return res;
   }
