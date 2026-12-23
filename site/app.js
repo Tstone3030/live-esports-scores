@@ -388,7 +388,11 @@ function odStatusLine(series, st) {
 // this ever changes the GRID data itself, and GRID's own stats win as soon as they exist.
 // CS2 and Valorant: Cito's live round and score go over a map GRID shows in progress (CS2), and a
 // finished map GRID sent only zeros for gets Cito's player stats. GRID's numbers win once they exist.
+// The overlays and fallbacks only add to GRID's data. If one throws, show GRID's own state: the list must still draw.
 const shownState = (series, st, game) => {
+  try { return shownStateRaw(series, st, game); } catch (e) { console.error("overlay failed:", e); return st; }
+};
+const shownStateRaw = (series, st, game) => {
   if (game === "dota2") return window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st)));
   // A CS2 match GRID has no data for that Cito shows as completed: Cito's score, maps and stats stand in for it.
   if (game === "cs2" && !series.cito && !st?.started) { const c = window.Cito.noGrid(series, st); if (c) return c; }
