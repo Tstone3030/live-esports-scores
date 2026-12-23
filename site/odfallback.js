@@ -28,6 +28,14 @@
   var proAt = 0;
   var retryAt = new Map(); // match_id or "pro" -> time before which we don't ask again
   var busy = false;
+  // GRID player id -> { acc: [OpenDota account ids], at }: the Steam accounts GRID links to each player.
+  var K_STEAM = "gridSteam.v1";
+  var steam = load(K_STEAM, {});
+  var steamBusy = false;
+  var STEAM_KEEP_MS = 7 * 86400e3, STEAM_NONE_MS = 86400e3;
+  var steamFresh = function (e) { return !!e && Date.now() - e.at < (e.acc.length ? STEAM_KEEP_MS : STEAM_NONE_MS); };
+  // OpenDota's account id is the 64-bit Steam id minus this. The numbers are too big for ordinary arithmetic.
+  var STEAM_BASE = BigInt("76561197960265728");
 
   var api = { onChange: function () {} };
 
@@ -116,6 +124,8 @@
   //  4. the same name as a GRID player of that team on any map;
   //  5. the one player left over on each side, when GRID lists exactly who played this map.
   // Whatever can't be matched keeps OpenDota's name.
+  // Before any of those comes the exact match: GRID links each player to their Steam account(s), and OpenDota's
+  // account id is the same number in another form (lookupSteam fetches them; the steps above cover players without).
   var K_ALIAS = "odAlias.v2"; // v1 could hold pairs of an OpenDota player with itself (see ownGame); those are ignored
   var aliases = load(K_ALIAS, {}); // series id -> { account id -> { id, name } }
   var heroKey = function (hid) { return heroes && heroes[hid] ? H.norm(heroes[hid]) : null; };
@@ -199,9 +209,15 @@
     if (!gt) return odPlayers.map(function () { return null; });
     var al = aliases[series.id] || {}, used = {}, res = odPlayers.map(function () { return null; });
     var take = function (i, who) { if (who && who.id != null && !used[who.id] && !res[i]) { used[who.id] = 1; res[i] = who; } };
+    var roster = rosterOf(st, gt.id);
+    var accountsOf = function (id) { var e = steam[String(id)]; return (e && e.acc) || []; };
+    odPlayers.forEach(function (p, i) {
+      if (!(p.account_id > 0)) return;
+      var hit = roster.filter(function (x) { return accountsOf(x.id).indexOf(String(p.account_id)) >= 0; });
+      if (hit.length === 1) take(i, hit[0]);
+    });
     odPlayers.forEach(function (p, i) { if (p.account_id > 0 && al[String(p.account_id)]) take(i, al[String(p.account_id)]); });
     pairByHero(odPlayers, gt.players).forEach(function (pr) { var i = odPlayers.indexOf(pr.od); if (i >= 0) take(i, { id: pr.grid.id, name: pr.grid.name }); });
-    var roster = rosterOf(st, gt.id);
     odPlayers.forEach(function (p, i) {
       if (res[i]) return;
       var nm = (p.name || "").trim() || p.personaname || "";
@@ -212,10 +228,10 @@
     var left = res.map(function (r, i) { return r ? -1 : i; }).filter(function (i) { return i >= 0; });
     var here = {};
     odPlayers.forEach(function (p) { here[String(p.account_id)] = 1; });
-    // A GRID player we have seen under accounts that are all missing from this map didn't play it (a stand-in took their
+    // A GRID player whose known accounts (from Steam links or seen earlier) are all missing from this map didn't play it (a stand-in took their
     // place, even if GRID's list for the map still names them), so they can't be who is left over.
     var absent = function (id) {
-      var accs = Object.keys(al).filter(function (acc) { return String(al[acc].id) === String(id); });
+      var accs = accountsOf(id).concat(Object.keys(al).filter(function (acc) { return String(al[acc].id) === String(id); }));
       return accs.length > 0 && accs.every(function (acc) { return !here[acc]; });
     };
     var avail = (gt.players || []).filter(function (x) { return x && x.id != null && x.name && !used[x.id] && !absent(x.id); });
@@ -373,8 +389,49 @@
     return { status: res.status, json: res.status === 200 || res.status === 202 ? await res.json() : null };
   }
 
+  // Asks the Worker for the Steam accounts of the players in any series that has a map to fill from OpenDota.
+  // Only an open match lists its players, so list cards ask for nothing. Never holds up the fill itself.
+  async function lookupSteam(rows) {
+    if (steamBusy || retryAt.get("steam") > Date.now()) return;
+    var ids = [];
+    rows.forEach(function (r) {
+      if (!r.st) return; // GRID lists no players for it
+      var games = r.st.games || [];
+      var ended = window.ODOverlay.knownMatches(r.s.id).some(function (k) { var g = games[k.n - 1]; return !g || !g.finished || gameNoStats(g); });
+      if (!ended && need(r.s, r.st) !== "maps") return;
+      (r.st.teams || []).concat.apply(r.st.teams || [], games.map(function (g) { return g.teams || []; })).forEach(function (t) {
+        (t.players || []).forEach(function (p) {
+          var id = String(p.id);
+          if (/^\d{1,9}$/.test(id) && !steamFresh(steam[id]) && ids.indexOf(id) < 0 && ids.length < 20) ids.push(id);
+        });
+      });
+    });
+    if (!ids.length) return;
+    steamBusy = true;
+    var changed = false;
+    try {
+      var res = await get("/grid/steam?ids=" + ids.join(","));
+      var players = (res.json && res.json.players) || {};
+      Object.keys(players).forEach(function (id) {
+        var acc = players[id].map(function (s) { return String(BigInt(s) - STEAM_BASE); });
+        steam[id] = { acc: acc, at: Date.now() };
+        if (acc.length) changed = true;
+      });
+      var keys = Object.keys(steam).sort(function (a, b) { return steam[a].at - steam[b].at; });
+      while (keys.length > 600) delete steam[keys.shift()]; // oldest first
+      save(K_STEAM, steam);
+      if (ids.some(function (id) { return !players[id]; })) retryAt.set("steam", Date.now() + RETRY_MS);
+    } catch (e) {
+      retryAt.set("steam", Date.now() + RETRY_MS); // the other ways of matching names still work
+    } finally {
+      steamBusy = false;
+    }
+    if (changed) api.onChange();
+  }
+
   // Called with the Dota 2 rows on screen: [{ s, st }]. Looks only when something needs it.
   api.consider = async function (rows) {
+    lookupSteam(rows);
     var todo = rows.filter(function (r) {
       if (!need(r.s, r.st)) return false;
       var d = api.apply(r.s, r.st); // a series already completed from saved maps needs no new look
