@@ -110,9 +110,13 @@
   //  1. an account we have already seen play a map GRID has: the live feed lists each player's account and hero, and
   //     GRID's map lists the same players with heroes, so the two are paired by hero (kept for the series);
   //  2. the same hero in the same team on the GRID copy of this very map, when GRID lists its players there;
-  //  3. the same name as a GRID player of that team on any map.
+  //  3. the same hero on a different map GRID has the stats for: OpenDota's finished copy of that map lists the same
+  //     accounts, so it pairs with GRID's players there the same way (GRID often lists no heroes on the map that needs
+  //     filling, which is why the other maps are used);
+  //  4. the same name as a GRID player of that team on any map;
+  //  5. the one player left over on each side, when GRID lists exactly who played this map.
   // Whatever can't be matched keeps OpenDota's name.
-  var K_ALIAS = "odAlias.v1";
+  var K_ALIAS = "odAlias.v2"; // v1 could hold pairs of an OpenDota player with itself (see ownGame); those are ignored
   var aliases = load(K_ALIAS, {}); // series id -> { account id -> { id, name } }
   var heroKey = function (hid) { return heroes && heroes[hid] ? H.norm(heroes[hid]) : null; };
   var gridHero = function (p) { return p && p.character && p.character.name ? H.norm(p.character.name) : null; };
@@ -133,19 +137,41 @@
   // Learns accounts from the maps the live feed shows for a series, against GRID's players for the same map.
   function learn(series, st) {
     if (!heroes || !st || !window.ODOverlay.liveRows) return;
-    var rows = window.ODOverlay.liveRows(series.id), changed = false;
-    rows.forEach(function (r) {
+    var changed = false;
+    // A game that was itself filled from OpenDota carries OpenDota's players and ids: pairing against it would pair
+    // each player with itself. Only GRID's own games count.
+    var ownGame = function (g) { return g && (g.teams || []).length && !(g.od && (g.od.fallback || g.od.noGridStats)); };
+    var record = function (pr) {
+      if (String(pr.grid.id) === String(pr.od.account_id)) return;
+      var al = aliases[series.id] || (aliases[series.id] = {});
+      var key = String(pr.od.account_id);
+      if (!al[key] || al[key].id !== pr.grid.id || al[key].name !== pr.grid.name) { al[key] = { id: pr.grid.id, name: pr.grid.name }; changed = true; }
+    };
+    // Maps the live feed shows now.
+    window.ODOverlay.liveRows(series.id).forEach(function (r) {
       var g = (st.games || [])[r.n - 1];
-      if (!g || !(g.teams || []).length || !r.g.players) return;
+      if (!ownGame(g) || !r.g.players) return;
       var sd = H.sides((g.teams || []).map(function (t) { return t.name; }), r.g.team_name_radiant, r.g.team_name_dire);
       if (!sd) return;
       (g.teams || []).forEach(function (t, ti) {
         var odSide = r.g.players.filter(function (p) { return (p.team === 0) === (sd[ti] === "radiant") && p.account_id > 0; });
-        pairByHero(odSide, t.players).forEach(function (pr) {
-          var al = aliases[series.id] || (aliases[series.id] = {});
-          var key = String(pr.od.account_id);
-          if (!al[key] || al[key].id !== pr.grid.id || al[key].name !== pr.grid.name) { al[key] = { id: pr.grid.id, name: pr.grid.name }; changed = true; }
-        });
+        pairByHero(odSide, t.players).forEach(record);
+      });
+    });
+    // Maps OpenDota has finished (in play order), against GRID's players for the same map. Only when the kills agree.
+    (seriesMatches[series.id] || []).forEach(function (id, j) {
+      var m = matches[id], g = (st.games || [])[j];
+      if (!m || !(m.players || []).length || !ownGame(g)) return;
+      var sd = H.sides((g.teams || []).map(function (t) { return t.name; }), m.radiant_name, m.dire_name);
+      if (!sd) return;
+      var clash = (g.teams || []).some(function (t, ti) {
+        var gk = typeof t.kills === "number" ? t.kills : t.score, ok = sd[ti] === "radiant" ? m.radiant_score : m.dire_score;
+        return gk > 0 && ok != null && gk !== ok;
+      });
+      if (clash) return;
+      (g.teams || []).forEach(function (t, ti) {
+        var odSide = m.players.filter(function (p) { return !!p.isRadiant === (sd[ti] === "radiant") && p.account_id > 0; });
+        pairByHero(odSide, t.players).forEach(record);
       });
     });
     if (changed) {
@@ -182,6 +208,18 @@
       var hit = roster.filter(function (x) { return !used[x.id] && (H.exact(x.name, nm) || H.exact(x.name, p.personaname || "")); });
       if (hit.length === 1) take(i, hit[0]);
     });
+    // One left on each side, and GRID lists exactly who played this map: they are each other.
+    var left = res.map(function (r, i) { return r ? -1 : i; }).filter(function (i) { return i >= 0; });
+    var here = {};
+    odPlayers.forEach(function (p) { here[String(p.account_id)] = 1; });
+    // A GRID player we have seen under accounts that are all missing from this map didn't play it (a stand-in took their
+    // place, even if GRID's list for the map still names them), so they can't be who is left over.
+    var absent = function (id) {
+      var accs = Object.keys(al).filter(function (acc) { return String(al[acc].id) === String(id); });
+      return accs.length > 0 && accs.every(function (acc) { return !here[acc]; });
+    };
+    var avail = (gt.players || []).filter(function (x) { return x && x.id != null && x.name && !used[x.id] && !absent(x.id); });
+    if (left.length === 1 && avail.length === 1) take(left[0], { id: avail[0].id, name: avail[0].name });
     return res;
   }
   function toPlayer(p, i) {
@@ -207,7 +245,7 @@
         var ods = m.players.filter(function (p) { return !!p.isRadiant === rad; });
         var who = null;
         // Naming is a nicety: whatever goes wrong, the players keep OpenDota's names and the page still draws.
-        if (grid) { try { who = nameWith(series, grid.st, grid.g, i, ods); } catch (e) { who = null; } }
+        if (grid) { try { who = nameWith(series, grid.st, grid.g, i, ods); } catch (e) { console.error("naming failed:", e); who = null; } }
         return Object.assign({}, t, {
           score: kills, kills: kills, won: m.radiant_win === rad,
           players: ods.map(function (p, k) {
