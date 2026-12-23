@@ -152,7 +152,7 @@ const NO_STORE = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
 // admin token: a visitor logs in once at /dev-login and gets a signed cookie. Production never sets DEV_GATE.
 const DEV_COOKIE = "__Host-dev_session";
 const DEV_SESSION_SECONDS = 14 * 86400;
-const DEV_API = /^\/(admin|opendota|cito|riot|series-state|central-data)(\/|$)/;
+const DEV_API = /^\/(admin|opendota|cito|riot|series-state|central-data|grid)(\/|$)/;
 const devAuthed = new WeakSet(); // requests that already carry a valid dev session
 
 // The site's own address is the dev Worker, so a same-origin request carries no Origin header: a logged-in dev
@@ -315,6 +315,26 @@ export default {
         status: r.status,
         headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(r.note ? { "X-Data-Note": r.note } : {}) },
       });
+    }
+
+    // ---- Dota 2 players' Steam accounts from GRID, to match OpenDota's players to GRID's. Only player ids go in,
+    // and one stored copy per player is shared by every viewer. ----
+    if (request.method === "GET" && url.pathname === "/grid/steam") {
+      const origin = request.headers.get("Origin");
+      if (!originOk(env, request, origin)) {
+        track(env, ctx, request, { blocked_requests: 1 }, false);
+        return new Response("Forbidden origin", { status: 403, headers });
+      }
+      const json = { ...headers, "Content-Type": "application/json", ...NO_STORE };
+      const reply = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...json, ...extra } });
+      if (!env.GRID_API_KEY || !env.STATS) return reply(503, { error: "GRID is not configured on the Worker" });
+      const ids = [...new Set((url.searchParams.get("ids") ?? "").split(","))].sort();
+      if (ids.length > 20 || !ids.every((id) => /^\d{1,9}$/.test(id))) return reply(400, { error: "ids must be up to 20 player ids" });
+      const r = await statsStub(env).steamAccounts(UPSTREAMS["/central-data"], env.GRID_API_KEY, ids);
+      track(env, ctx, request, r.counts);
+      // Some players already stored is still an answer: the site asks again later for the rest.
+      const status = Object.keys(r.players).length ? 200 : r.status;
+      return reply(status, { players: r.players }, r.retry ? { "Retry-After": String(r.retry) } : {});
     }
 
     // ---- Cito (CS2 and Valorant): live feeds, recent-match lists, finished-map stats. Same

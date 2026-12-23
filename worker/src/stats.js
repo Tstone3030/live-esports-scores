@@ -158,6 +158,8 @@ const ADMIN_FAILS = 5; // wrong admin tokens from one visitor before a lockout..
 const ADMIN_FAIL_WINDOW_MS = 15 * 60_000; // ...counted within this long
 const ADMIN_LOCK_MS = 15 * 60_000; // ...and how long the lockout lasts
 const GRID_STALE_MS = 5 * 60_000; // an expired copy is served instead of an error for this long when GRID fails or rate-limits
+const STEAM_KEEP_MS = 7 * 86400_000; // a player's Steam accounts are kept this long...
+const STEAM_NONE_MS = 86400_000; // ...and "GRID lists none" is asked again after this
 
 export class Stats extends DurableObject {
   constructor(ctx, env) {
@@ -514,6 +516,50 @@ export class Stats extends DurableObject {
     if (r.failed && hit && now - hit.exp < GRID_STALE_MS) return { status: hit.status, text: hit.text, counts, stale: true };
     return { status: r.status, text: r.text, counts };
   }
+  // The Steam accounts GRID links to Dota 2 players, so the site can match OpenDota's players to GRID's exactly.
+  // One stored copy per player for every visitor; only the players not stored yet are asked for, all in one call.
+  // Returns { status, players: { id: [steamId64] }, counts, retry? }. Players it couldn't look up are left out.
+  async steamAccounts(upstream, apiKey, ids) {
+    const players = {}, missing = [];
+    for (const id of ids) {
+      const body = this.persisted("steam:" + id, STEAM_KEEP_MS);
+      const list = body && JSON.parse(body);
+      if (list && (list.length || this.persisted("steam:" + id, STEAM_NONE_MS))) players[id] = list;
+      else missing.push(id);
+    }
+    if (!missing.length) return { status: 200, players, counts: { requests: 1, cache_hits: 1 } };
+    const r = await this.shared("steam:" + missing.join(","), () => this.steamLookup(upstream, apiKey, missing));
+    return { ...r, players: { ...players, ...r.players }, counts: { requests: 1, ...r.counts } };
+  }
+
+  async steamLookup(upstream, apiKey, ids) {
+    if (!this.gridAllow(false)) return { status: 429, players: {}, counts: { grid_throttled: 1 }, retry: this.gridWait(false) };
+    const query = "query PlayerSteam { " +
+      ids.map((id) => `p${id}: player(id: "${id}") { externalLinks { dataProvider { name } externalEntity { id } } }`).join(" ") + " }";
+    const failed = { status: 502, players: {}, counts: { grid_calls: 1, upstream_errors: 1 } };
+    let json;
+    try {
+      const res = await fetch(upstream, { method: "POST", headers: { "Content-Type": "application/json", "x-api-key": apiKey }, body: JSON.stringify({ query }) });
+      if (!res.ok) return failed;
+      json = await res.json();
+    } catch {
+      return failed;
+    }
+    const players = {};
+    for (const id of ids) {
+      const p = json.data?.["p" + id];
+      // A player GRID refuses or doesn't know empties the whole answer: remember "none" so the next call leaves them out.
+      const refused = (json.errors ?? []).some((e) => e.path?.[0] === "p" + id && /PERMISSION_DENIED|NOT_FOUND/.test(e.extensions?.errorType ?? ""));
+      if (!p && !refused) continue;
+      const list = (p?.externalLinks ?? [])
+        .filter((l) => l.dataProvider?.name === "STEAM" && /^\d{17}$/.test(l.externalEntity?.id ?? ""))
+        .map((l) => l.externalEntity.id);
+      this.keep("steam:" + id, JSON.stringify(list));
+      players[id] = list;
+    }
+    return Object.keys(players).length ? { status: 200, players, counts: { grid_calls: 1 } } : failed;
+  }
+
   // Counts a real upstream call against the per-minute budget. False once the budget for this key is used up.
   gridAllow(riot) {
     const limit = Number(this.env.GRID_PER_MINUTE) || GRID_PER_MINUTE;
