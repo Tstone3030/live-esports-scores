@@ -5,6 +5,9 @@
 //     GRID's own numbers replace them the moment they appear.
 //  3. Valorant: matches GRID doesn't list at all are added to the Valorant list from Cito, with
 //     live scores and, once finished, player stats. They are labelled "Cito" everywhere.
+//  4. CS2: a match GRID lists but has no data for (no state at all, or never started) that Cito shows as completed
+//     gets its score, maps and player stats from Cito, and moves to Finished. Labelled "Cito". GRID's own data
+//     replaces it the moment GRID has any.
 // Nothing here changes the GRID data it is given (copies only), and any problem (Worker not
 // updated, Cito down, names that don't clearly match) leaves GRID's data as it is.
 (function () {
@@ -42,9 +45,10 @@
     if (v && v.at && Date.now() - v.at < LISTS_TTL) {
       if (Array.isArray(v.valPast)) valPast = v.valPast;
       if (Array.isArray(v.valUp)) valUp = v.valUp;
+      if (Array.isArray(v.cs2Past)) cs2Past = v.cs2Past; // so a Cito-filled CS2 match is in Finished from the first paint
     }
   })();
-  function saveLists() { save(K_LISTS, { at: Date.now(), valPast: valPast, valUp: valUp }); }
+  function saveLists() { save(K_LISTS, { at: Date.now(), valPast: valPast, valUp: valUp, cs2Past: cs2Past }); }
   var logos = { cs2: {}, valorant: {} }; // team name -> logo URL, learned from Cito's lists
   var retryAt = new Map();
   var polling = false; // the live poll is running
@@ -302,6 +306,103 @@
     return game === "cs2" ? fillCs2(series, st) : game === "valorant" ? fillVal(series, st) : st;
   };
 
+  // ---- 4. CS2 matches GRID lists but has no data for ----
+
+  var NOGRID_HOURS = 48; // only matches this recent are looked up (Cito's finished list covers 3 days)
+  var bareWindow = function (series) {
+    var at = due(series);
+    return !series.cito && !!at && at < Date.now() && at > Date.now() - NOGRID_HOURS * 3600e3;
+  };
+  // How soon to ask about the same match again: quickly while Cito may still be processing it, then less and less.
+  function mapsRetryMs(m) {
+    var age = Date.now() - (Date.parse(m.end) || Date.now());
+    return age < 2 * 3600e3 ? RETRY_MS : age < 6 * 3600e3 ? 15 * 60e3 : 60 * 60e3;
+  }
+  // Maps of a match: Cito's own finished-map stats, or the end-of-map snapshots the Worker saved, per map number.
+  function bareMaps(m) {
+    var indexed = mapsKept[m.id] || mapsLive[m.id] || [];
+    var snap = snapKept[m.id] ? snapMaps(snapKept[m.id], m) : [];
+    var ns = {};
+    indexed.concat(snap).forEach(function (x) { ns[x.n] = true; });
+    var out = [];
+    Object.keys(ns).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      var pick = function (list) { return list.filter(function (x) { return x.n === n && x.status === "completed" && x.players.length >= 8; })[0]; };
+      var cm = pick(indexed), how = "indexed";
+      if (!cm) { cm = pick(snap); how = "snapshot"; }
+      if (cm) out.push({ cm: cm, how: how });
+    });
+    return out;
+  }
+
+  // The state for a GRID series that has none (or never started) when Cito lists the match as completed; null otherwise.
+  api.noGrid = function (series, st) {
+    if ((st && st.started) || !bareWindow(series)) return null;
+    var names = seriesNames(series, null);
+    var hit = findMatch(cs2Past, names, due(series), "t1", "t2", "start");
+    if (!hit || !/^completed$/i.test(hit.m.status || "")) return null;
+    var m = hit.m;
+    var gt = (series.teams || []).map(function (t) { return { id: t.baseInfo && t.baseInfo.id, name: t.baseInfo && t.baseInfo.name }; });
+    if (gt.length !== 2) return null;
+    var sides = gt.map(function (t) { return sideOf(t.name, m.t1, m.t2); });
+    if (!sides[0] || !sides[1] || sides[0] === sides[1]) return null;
+    var pts = function (i, a, b) { return sides[i] === 1 ? a : b; };
+    var games = [];
+    bareMaps(m).forEach(function (x, gi) {
+      var cm = x.cm;
+      var teams = gt.map(function (t, i) {
+        var id = sides[i] === 1 ? m.t1Id : m.t2Id, nm = sides[i] === 1 ? m.t1 : m.t2;
+        var mine = cm.players.filter(function (p) { return p.teamId ? p.teamId === id : H.exact(p.team, nm); });
+        var sc = pts(i, cm.s1, cm.s2), other = pts(i, cm.s2, cm.s1);
+        return { id: t.id, name: t.name, score: sc, won: sc != null && other != null && sc > other, players: cs2Players({ players: [] }, mine, cm.rounds) };
+      });
+      if (teams.some(function (t) { return t.players.length < 4; })) return;
+      games.push({
+        id: m.id + ":" + cm.n, sequenceNumber: cm.n, started: true, finished: true, map: { name: String(cm.name || "").replace(/^de_/, "") },
+        segments: [], teams: teams, cito: { source: true }, citoFill: x.how === "snapshot" ? "snapshot" : true,
+      });
+    });
+    // Series totals: each player's lines added up over the maps that have stats.
+    var totals = gt.map(function (t, ti) {
+      var acc = new Map();
+      games.forEach(function (g) {
+        g.teams[ti].players.forEach(function (p) {
+          var a = acc.get(p.id) || { id: p.id, name: p.name, kills: 0, deaths: 0, killAssistsGiven: 0, headshots: 0, damageDealt: null, fkFill: 0, fromCito: true };
+          a.kills += p.kills || 0; a.deaths += p.deaths || 0; a.killAssistsGiven += p.killAssistsGiven || 0; a.headshots += p.headshots || 0;
+          a.fkFill += p.fkFill || 0;
+          if (p.damageDealt != null) a.damageDealt = (a.damageDealt || 0) + p.damageDealt;
+          acc.set(p.id, a);
+        });
+      });
+      return Array.from(acc.values());
+    });
+    var s = [pts(0, m.s1, m.s2), pts(1, m.s1, m.s2)];
+    return {
+      valid: true, started: true, finished: true, updatedAt: m.end || null, format: (Number(m.bo) || Number(/(\d+)/.exec((series.format && series.format.nameShortened) || "")?.[1])) ? "best-of-" + (Number(m.bo) || Number(/(\d+)/.exec(series.format.nameShortened)[1])) : null, source: "cito", citoNoGrid: true,
+      citoWhy: m.stats ? null : m.why || "unavailable", games: games,
+      teams: gt.map(function (t, i) { return { id: t.id, name: t.name, score: s[i], won: s[i] > s[1 - i], players: totals[i] }; }),
+    };
+  };
+
+  // Looks up one such match: its maps (only when Cito says it has player stats, so a match with none costs no Cito call)
+  // and the Worker's end-of-map snapshots (a read of the Worker's own copy, no Cito call).
+  async function lookNoGrid(m) {
+    var id = m.id, changed = false;
+    if (m.stats && !mapsKept[id] && !(retryAt.get(id) > Date.now())) {
+      var res = await get("/cito/cs2/maps/" + id);
+      if (res.status === 200 && res.json) {
+        mapsKept[id] = res.json; trimKept(mapsKept); save(K_MAPS, mapsKept); delete mapsLive[id];
+        changed = true;
+      } else retryAt.set(id, Date.now() + mapsRetryMs(m)); // not processed yet
+    }
+    if (!mapsKept[id] && !(retryAt.get("snap:" + id) > Date.now())) {
+      var sn = await get("/cito/cs2/snapshot/" + id);
+      var age = Date.now() - (Date.parse(m.end) || 0);
+      retryAt.set("snap:" + id, Date.now() + (age < 15 * 60e3 ? SNAP_RETRY_MS : 30 * 60e3));
+      if (sn.status === 200 && sn.json && sig(sn.json) !== sig(snapKept[id])) { snapKept[id] = sn.json; changed = true; }
+    }
+    return changed;
+  }
+
   // ---- 3. Valorant matches GRID doesn't list ----
 
   function covered(gridRows, m) {
@@ -462,7 +563,7 @@
     else { valPast = r.json; valPastAt = Date.now(); }
     learnLogos(kind.slice(0, 3) === "cs2" ? "cs2" : "valorant", r.json);
     var changed = sig(r.json) !== before;
-    if (changed && (kind === "valpast" || kind === "valup")) saveLists();
+    if (changed && (kind === "valpast" || kind === "valup" || kind === "cs2past")) saveLists();
     return changed;
   }
 
@@ -512,7 +613,9 @@
   api.consider = async function (rows, game) {
     if (looking || (game !== "cs2" && game !== "valorant")) return;
     var need = rows.filter(function (r) { return r.st && r.st.started && (r.st.games || []).some(function (g) { return g.started && g.finished && noStats(g); }); });
-    if (!need.length) return;
+    // CS2 matches GRID has nothing for: looked up in Cito's finished list.
+    var bare = game === "cs2" ? rows.filter(function (r) { return !(r.st && r.st.started) && bareWindow(r.s); }) : [];
+    if (!need.length && !bare.length) return;
     looking = true;
     var changed = false;
     try {
@@ -549,6 +652,13 @@
             retryAt.set("snap:" + id, Date.now() + SNAP_RETRY_MS);
             if (sn.status === 200 && sn.json && sig(sn.json) !== sig(snapKept[id])) { snapKept[id] = sn.json; changed = true; }
           }
+        }
+        var seenBare = {};
+        for (var b of bare) {
+          var bh = idHit(b.s, null);
+          if (!bh || seenBare[bh.m.id] || !/^completed$/i.test(bh.m.status || "")) continue;
+          seenBare[bh.m.id] = true;
+          if (await lookNoGrid(bh.m)) changed = true;
         }
       } else if (Date.now() - valPastAt > PAST_REFRESH_MS && !(retryAt.get("valpast") > Date.now())) {
         // The Valorant poll loads the list and the player lines; this just makes sure it has run.
