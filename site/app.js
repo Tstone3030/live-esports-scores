@@ -566,13 +566,15 @@ function roundsOf(g) {
 // CS2, Operator in Valorant), summed over games.
 function roundExtras(games, sniper) {
   const out = new Map();
-  const slot = (id) => out.get(id) ?? out.set(id, { fb: 0, awp: 0 }).get(id);
+  // none / some: whether any map gave this player a first-blood figure. Cito sometimes sends none; that is a dash, not a 0.
+  const slot = (id) => out.get(id) ?? out.set(id, { fb: 0, awp: 0, none: false, some: false }).get(id);
   for (const g of games) {
     for (const r of roundsOf(g)) {
-      for (const t of r.teams ?? []) for (const p of t.players ?? []) if (p.firstKill) slot(p.id).fb++;
+      for (const t of r.teams ?? []) for (const p of t.players ?? []) { const s = slot(p.id); s.some = true; if (p.firstKill) s.fb++; }
     }
     for (const t of g.teams ?? []) {
       for (const p of t.players ?? []) {
+        if (p.fkNone) slot(p.id).none = true; else if (p.fromCito) slot(p.id).some = true;
         if (p.fkFill) slot(p.id).fb += p.fkFill; // first bloods from Cito for a map GRID had no stats for
         const n = (p.weaponKills ?? []).filter((w) => sniper.test(w.weaponName ?? "")).reduce((a, w) => a + (w.count ?? 0), 0);
         if (n) slot(p.id).awp += n;
@@ -956,7 +958,7 @@ function renderDetail(st) {
     const rosterOnly = typeof view === "number" && !!st.games?.[view]?.cito?.rosterOnly; // Cito lists the players and agents of the live map, no stats yet
     const rosterTotal = (view === "total" || view === "combo") && !!st.citoRosterTotal; // the totals only list the live map's roster so far
     const citoPending = (typeof view === "number" && st.games?.[view]?.citoPending) || rosterOnly || rosterTotal; // a map with no player stats yet
-    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending || st.source === "cito" ? null : ex.get(p.id)?.awp ?? 0 })) }));
+    teams = (teams ?? []).map((t) => ({ ...t, players: (t.players ?? []).map((p) => ({ ...p, fb: citoPending || (ex.get(p.id)?.none && !ex.get(p.id)?.some) ? null : ex.get(p.id)?.fb ?? 0, awp: filledView || citoPending || st.source === "cito" ? null : ex.get(p.id)?.awp ?? 0 })) }));
     // GRID sometimes sends the score and rounds but zero for every player counter. Show dashes
     // and say so instead of presenting a wall of zeros as real stats.
     const all = (teams ?? []).flatMap((t) => t.players ?? []);
@@ -992,6 +994,16 @@ function renderDetail(st) {
   else if (cg?.citoPending) cap.append(el("div", "status stats-note", "GRID hasn't started sending this map yet, so there are no player stats. The round, timer and map score are from Cito, and player stats will appear once GRID has the map."));
   else if (cg?.cito?.scores && !cg.finished) cap.append(el("div", "status stats-note", "Round, round timer and map score are from Cito, which runs ahead of GRID. Player stats are GRID's and may lag."));
   else if (st.cito?.fallback && (view === "total" || view === "combo")) cap.append(el("div", "status stats-note", `Map ${st.cito.maps.join(", ")} player stats come from Cito, so ${sn} kills only count the other maps.`));
+  // What Cito left out for this match, so a dash isn't read as a zero.
+  const cp = (teams ?? []).flatMap((t) => t.players ?? []).filter((p) => p.fromCito);
+  const pendingView = (typeof view === "number" && (st.games?.[view]?.citoPending || st.games?.[view]?.cito?.rosterOnly)) || ((view === "total" || view === "combo") && !!st.citoRosterTotal);
+  if (cp.length && !pendingView) {
+    const gaps = [];
+    if (cp.every((p) => p.killAssistsGiven == null)) gaps.push("assists");
+    if (cp.every((p) => p.headshots == null)) gaps.push("headshots");
+    if (cp.every((p) => p.fb == null)) gaps.push("first bloods");
+    if (gaps.length) cap.append(el("div", "status stats-note", `Cito has no ${gaps.length > 1 ? gaps.slice(0, -1).join(", ") + " or " + gaps[gaps.length - 1] : gaps[0]} for this match.`));
+  }
   cap.append(boxscore(game, view, teams, selected.series));
   if (st.cito?.fallback && st.cito.maps?.length && st.updatedAt) cap.append(el("div", "status cap-foot", `Map ${st.cito.maps.join(", ")} stats from Cito.`));
   if (st.od?.fallback && !st.updatedAt) cap.append(el("div", "status cap-foot", "GRID has no data for this match. Stats from OpenDota."));

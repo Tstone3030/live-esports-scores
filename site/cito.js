@@ -204,7 +204,7 @@
       return {
         id: twin ? twin.id : "cito:" + H.norm(cp.name), name: twin ? twin.name : cp.name,
         kills: cp.k, deaths: cp.d, killAssistsGiven: cp.a, headshots: cp.hs,
-        damageDealt: cp.adr != null && rounds ? Math.round(cp.adr * rounds) : null, fkFill: cp.fk, fromCito: true,
+        damageDealt: cp.adr != null && rounds ? Math.round(cp.adr * rounds) : null, fkFill: cp.fk, fkNone: cp.fk == null, fromCito: true,
       };
     });
   }
@@ -267,7 +267,7 @@
       return {
         id: twin ? twin.id : "cito:" + H.norm(cp.nick), name: twin ? twin.name : cp.nick, character: { name: cp.agent },
         kills: cp.k, deaths: cp.d, killAssistsGiven: cp.a, damageDealt: cp.adr != null && rounds ? Math.round(cp.adr * rounds) : null,
-        fkFill: cp.fk, fromCito: true,
+        fkFill: cp.fk, fkNone: cp.fk == null, fromCito: true,
       };
     });
   }
@@ -366,9 +366,12 @@
       var acc = new Map();
       games.forEach(function (g) {
         g.teams[ti].players.forEach(function (p) {
-          var a = acc.get(p.id) || { id: p.id, name: p.name, kills: 0, deaths: 0, killAssistsGiven: 0, headshots: 0, damageDealt: null, fkFill: 0, fromCito: true };
-          a.kills += p.kills || 0; a.deaths += p.deaths || 0; a.killAssistsGiven += p.killAssistsGiven || 0; a.headshots += p.headshots || 0;
-          a.fkFill += p.fkFill || 0;
+          var a = acc.get(p.id) || { id: p.id, name: p.name, kills: 0, deaths: 0, killAssistsGiven: null, headshots: null, damageDealt: null, fkFill: 0, fkNone: false, fromCito: true };
+          a.kills += p.kills || 0; a.deaths += p.deaths || 0;
+          // A figure Cito didn't send stays missing; it is not turned into a 0.
+          if (p.killAssistsGiven != null) a.killAssistsGiven = (a.killAssistsGiven || 0) + p.killAssistsGiven;
+          if (p.headshots != null) a.headshots = (a.headshots || 0) + p.headshots;
+          a.fkFill += p.fkFill || 0; if (p.fkNone) a.fkNone = true;
           if (p.damageDealt != null) a.damageDealt = (a.damageDealt || 0) + p.damageDealt;
           acc.set(p.id, a);
         });
@@ -439,7 +442,7 @@
         return src.filter(function (p) { return p.side === side; }).map(function (cp) {
           return {
             id: (cp.tag || side) + ":" + H.norm(cp.nick), name: cp.nick, character: { name: cp.agent }, kills: cp.k, deaths: cp.d,
-            killAssistsGiven: cp.a, damageDealt: cp.adr != null ? Math.round(cp.adr * ((g.s1 || 0) + (g.s2 || 0))) : null, fkFill: cp.fk, fromCito: true,
+            killAssistsGiven: cp.a, damageDealt: cp.adr != null ? Math.round(cp.adr * ((g.s1 || 0) + (g.s2 || 0))) : null, fkFill: cp.fk, fkNone: cp.fk == null, fromCito: true,
           };
         });
       };
