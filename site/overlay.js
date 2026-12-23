@@ -249,6 +249,13 @@
     return out;
   };
 
+  // The latest OpenDota row of each map of a series the feed has shown: [{ n, g }]. Its players carry account ids and heroes.
+  api.liveRows = function (seriesId) {
+    var s = perSeries.get(seriesId), out = [];
+    if (s) s.last.forEach(function (g, id) { if (s.idx.has(id)) out.push({ n: s.idx.get(id), g: g }); });
+    return out;
+  };
+
   // Maps this series has had OpenDota end while we watched: [{ n, matchId, endedAt }].
   api.knownMatches = function (seriesId) {
     var s = perSeries.get(seriesId), out = [];
