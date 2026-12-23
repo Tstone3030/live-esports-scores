@@ -102,6 +102,88 @@
   }
 
   var pid = function (p) { return p.account_id > 0 ? String(p.account_id) : "slot" + p.player_slot; };
+
+  // ---- Naming players the way GRID does ----
+  // OpenDota names players by their account (a Steam name, or the name in its pro list); GRID uses its own names and ids,
+  // and they can differ a lot. A map filled from OpenDota would then list the same person under another name, and the
+  // combined Maps 1-2 tab would show them twice. So each OpenDota player is matched to a GRID player where we can:
+  //  1. an account we have already seen play a map GRID has: the live feed lists each player's account and hero, and
+  //     GRID's map lists the same players with heroes, so the two are paired by hero (kept for the series);
+  //  2. the same hero in the same team on the GRID copy of this very map, when GRID lists its players there;
+  //  3. the same name as a GRID player of that team on any map.
+  // Whatever can't be matched keeps OpenDota's name.
+  var K_ALIAS = "odAlias.v1";
+  var aliases = load(K_ALIAS, {}); // series id -> { account id -> { id, name } }
+  var heroKey = function (hid) { return heroes && heroes[hid] ? H.norm(heroes[hid]) : null; };
+  var gridHero = function (p) { return p && p.character && p.character.name ? H.norm(p.character.name) : null; };
+
+  // Pairs the players of one OpenDota row/match with one GRID team's players by hero. Only unambiguous pairs count.
+  function pairByHero(odPlayers, gridPlayers) {
+    var out = [];
+    var count = function (list, key) { return list.filter(function (x) { return x.k === key; }).length; };
+    var od = odPlayers.map(function (p) { return { p: p, k: heroKey(p.hero_id) }; }).filter(function (x) { return x.k; });
+    var gr = (gridPlayers || []).map(function (p) { return { p: p, k: gridHero(p) }; }).filter(function (x) { return x.k; });
+    od.forEach(function (o) {
+      if (count(od, o.k) !== 1 || count(gr, o.k) !== 1) return;
+      out.push({ od: o.p, grid: gr.filter(function (x) { return x.k === o.k; })[0].p });
+    });
+    return out;
+  }
+
+  // Learns accounts from the maps the live feed shows for a series, against GRID's players for the same map.
+  function learn(series, st) {
+    if (!heroes || !st || !window.ODOverlay.liveRows) return;
+    var rows = window.ODOverlay.liveRows(series.id), changed = false;
+    rows.forEach(function (r) {
+      var g = (st.games || [])[r.n - 1];
+      if (!g || !(g.teams || []).length || !r.g.players) return;
+      var sd = H.sides((g.teams || []).map(function (t) { return t.name; }), r.g.team_name_radiant, r.g.team_name_dire);
+      if (!sd) return;
+      (g.teams || []).forEach(function (t, ti) {
+        var odSide = r.g.players.filter(function (p) { return (p.team === 0) === (sd[ti] === "radiant") && p.account_id > 0; });
+        pairByHero(odSide, t.players).forEach(function (pr) {
+          var al = aliases[series.id] || (aliases[series.id] = {});
+          var key = String(pr.od.account_id);
+          if (!al[key] || al[key].id !== pr.grid.id || al[key].name !== pr.grid.name) { al[key] = { id: pr.grid.id, name: pr.grid.name }; changed = true; }
+        });
+      });
+    });
+    if (changed) {
+      var ids = Object.keys(aliases);
+      while (ids.length > 30) delete aliases[ids.shift()];
+      save(K_ALIAS, aliases);
+    }
+  }
+
+  // Every GRID player of one team across the series, to match by name.
+  function rosterOf(st, teamId) {
+    var seen = {}, out = [];
+    var add = function (p) { if (p && p.id != null && p.name && !seen[p.id]) { seen[p.id] = 1; out.push({ id: p.id, name: p.name }); } };
+    ((st.teams || []).filter(function (t) { return t.id === teamId; })[0] || { players: [] }).players.forEach(add);
+    (st.games || []).forEach(function (g) {
+      ((g.teams || []).filter(function (t) { return t.id === teamId; })[0] || { players: [] }).players.forEach(add);
+    });
+    return out;
+  }
+
+  // For each OpenDota player of one team: the GRID player it is, or null. Nobody is matched twice.
+  function nameWith(series, st, g, teamIdx, odPlayers) {
+    if (!st || !g) return odPlayers.map(function () { return null; });
+    var gt = (g.teams || [])[teamIdx];
+    if (!gt) return odPlayers.map(function () { return null; });
+    var al = aliases[series.id] || {}, used = {}, res = odPlayers.map(function () { return null; });
+    var take = function (i, who) { if (who && who.id != null && !used[who.id] && !res[i]) { used[who.id] = 1; res[i] = who; } };
+    odPlayers.forEach(function (p, i) { if (p.account_id > 0 && al[String(p.account_id)]) take(i, al[String(p.account_id)]); });
+    pairByHero(odPlayers, gt.players).forEach(function (pr) { var i = odPlayers.indexOf(pr.od); if (i >= 0) take(i, { id: pr.grid.id, name: pr.grid.name }); });
+    var roster = rosterOf(st, gt.id);
+    odPlayers.forEach(function (p, i) {
+      if (res[i]) return;
+      var nm = (p.name || "").trim() || p.personaname || "";
+      var hit = roster.filter(function (x) { return !used[x.id] && (H.exact(x.name, nm) || H.exact(x.name, p.personaname || "")); });
+      if (hit.length === 1) take(i, hit[0]);
+    });
+    return res;
+  }
   function toPlayer(p, i) {
     return {
       id: pid(p), name: (p.name || "").trim() || p.personaname || "Player " + (i + 1),
@@ -111,7 +193,7 @@
   }
 
   // One finished OpenDota map as a GRID-shaped game, or null when its teams don't line up.
-  function toGame(series, m, n, baseTeams) {
+  function toGame(series, m, n, baseTeams, grid) {
     var teams = baseTeams || (series.teams || []).map(function (t) { return { id: t.baseInfo.id, name: t.baseInfo.name }; });
     if (teams.length !== 2) return null;
     var sides = H.sides(teams.map(function (t) { return t.name; }), m.radiant_name, m.dire_name);
@@ -122,9 +204,15 @@
       teams: teams.map(function (t, i) {
         var rad = sides[i] === "radiant";
         var kills = rad ? m.radiant_score : m.dire_score;
+        var ods = m.players.filter(function (p) { return !!p.isRadiant === rad; });
+        var who = grid ? nameWith(series, grid.st, grid.g, i, ods) : null;
         return Object.assign({}, t, {
           score: kills, kills: kills, won: m.radiant_win === rad,
-          players: m.players.filter(function (p) { return !!p.isRadiant === rad; }).map(toPlayer),
+          players: ods.map(function (p, k) {
+            var out = toPlayer(p, k);
+            if (who && who[k]) { out.id = who[k].id; out.name = who[k].name; }
+            return out;
+          }),
         });
       }),
     };
@@ -148,6 +236,7 @@
 
   api.apply = function (series, st) {
     if (!heroes) return st;
+    learn(series, st);
     var kind = need(series, st);
     if (!kind) return st;
     var ids = (seriesMatches[series.id] || []).filter(function (id) { return matches[id]; });
@@ -188,7 +277,7 @@
       var known = window.ODOverlay.knownMatches(series.id).filter(function (k) { return k.n === i + 1 && matches[k.matchId]; })[0];
       var m = known ? matches[known.matchId] : ms[i];
       if (!m || !waited(known ? known.endedAt : endOf(m))) return;
-      var cand = toGame(series, m, i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }));
+      var cand = toGame(series, m, i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }), { st: st, g: g });
       if (!cand) return;
       var clash = (g.teams || []).some(function (t, j) {
         var c = cand.teams[j];
@@ -214,12 +303,13 @@
   // fill its players from OpenDota's match, using the match id the live feed gave us.
   api.fillEnded = function (series, st) {
     if (!st || !heroes || st.finished) return st;
+    learn(series, st);
     var out = null;
     var filled = [];
     (st.games || []).forEach(function (g, i) {
       var o = g.od;
       if (!o || !o.ended || !o.matchId || o.fallback || !gameNoStats(g) || !matches[o.matchId] || !waited(o.endedAt || 0)) return;
-      var cand = toGame(series, matches[o.matchId], i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }));
+      var cand = toGame(series, matches[o.matchId], i + 1, (g.teams || []).map(function (t) { return { id: t.id, name: t.name }; }), { st: st, g: g });
       if (!cand) return;
       out = out || Object.assign({}, st, { games: st.games.slice() });
       out.games[i] = Object.assign({}, g, {
