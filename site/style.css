@@ -171,6 +171,13 @@ button.group-head { background:none; border:0; cursor:pointer; font:inherit; fon
 .chip { border-radius:999px; padding:1px 9px; font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; background:color-mix(in srgb, var(--muted) 25%, transparent); color:var(--fg); }
 .chip.live { background:var(--live); color:#fff; }
 .chip.final { background:color-mix(in srgb, var(--win) 22%, transparent); color:var(--win); }
+.chip.forfeit { background:color-mix(in srgb, #f0b429 22%, transparent); color:#f0b429; }
+:root[data-theme="light"] .chip.forfeit { color:#9a6a00; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .chip.forfeit { color:#9a6a00; } }
+.forfeit-note { margin:8px 2px 4px; color:var(--muted); font-size:.85rem; }
+body.home .card .status.forfeit, body.home .card.is-final .status.final.forfeit { color:#f0b429; background:color-mix(in srgb, #f0b429 16%, transparent); }
+:root[data-theme="light"] body.home .card .status.forfeit, :root[data-theme="light"] body.home .card.is-final .status.final.forfeit { color:#9a6a00; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) body.home .card .status.forfeit, :root:not([data-theme="dark"]) body.home .card.is-final .status.final.forfeit { color:#9a6a00; } }
 .tabs { gap:2px; margin:0 0 8px; border-bottom:1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
 .tabs button { background:none; border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 12px; margin-bottom:-1px; color:var(--muted); font:inherit; font-size:.88rem; font-weight:600; cursor:pointer; }
 .tabs button:hover { color:var(--fg); }
