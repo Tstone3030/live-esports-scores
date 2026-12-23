@@ -259,7 +259,8 @@ function card(series, state, onOpen, pending = false) {
     const cur = games.find((g) => !g.finished);
     label = cur ? `Live · Map ${games.indexOf(cur) + 1}${mapLabel(cur)}` : "Live · between maps";
   }
-  const s = el("div", "status " + status.toLowerCase(), label);
+  if (finished && state?.forfeited) label = "Forfeit"; // GRID reports the series as forfeited: the score stands, no maps were played
+  const s = el("div", "status " + status.toLowerCase() + (finished && state?.forfeited ? " forfeit" : ""), label);
   if (live && games.some((g) => g.od && !g.finished)) s.append(el("span", "chip od", "OpenDota"));
   if (live && games.some((g) => g.cito?.scores && !g.finished)) s.append(el("span", "chip cito", "Cito")); // score and round from Cito
   if (status === "Scheduled") s.textContent = pending ? "Checking for result…" : startLabel(series.startTimeScheduled, Date.now());
@@ -889,7 +890,8 @@ function captureButtons(node, st, view) {
 // Series scoreboard: teams on either side of the maps-won score, with the tournament and status.
 function scoreboard(st, series) {
   const [a, b] = st.teams ?? [];
-  const label = st.finished ? "Final" : st.started ? "Live" : "Scheduled";
+  const forfeit = !!(st.finished && st.forfeited);
+  const label = forfeit ? "Forfeit" : st.finished ? "Final" : st.started ? "Live" : "Scheduled";
   const box = el("div", "scoreboard");
   const side = (t, cls) => {
     const d = el("div", "sb-team " + cls + (t?.won ? " won" : ""));
@@ -919,6 +921,7 @@ function renderDetail(st) {
 
   const cap = el("div", "capture");
   cap.append(scoreboard(st, selected.series));
+  if (st.finished && st.forfeited && !(st.games ?? []).some((g) => g.started)) cap.append(el("p", "forfeit-note", "Forfeit \u2014 no maps were played."));
 
   const tabs = el("div", "tabs");
   const addTab = (key, text) => {
@@ -1009,7 +1012,7 @@ async function refreshDetail() {
       // A match still far from its start has nothing to fetch yet: look again every few minutes instead of every poll.
       if (sel.waitingAt && Date.now() - sel.waitingAt < 180e3 && !startsSoon(sel.series)) st = lastDetail.get(sel.series.id)?.st ?? null;
       else {
-        const d = await gql(apiPath(sel.game, "/series-state"), Q.seriesDetail, { id: sel.series.id });
+        const d = await gql(apiPath(sel.game, "/series-state"), Q.withForfeit(Q.seriesDetail, sel.game), { id: sel.series.id });
         if (selected !== sel) return; // closed or switched while loading
         st = keepStats(d.seriesState);
         if (st?.finished) detailCache.set(sel.series.id, st);
@@ -1099,7 +1102,11 @@ const FINISHED_KEY = "finishedStates.v1";
 const FINISHED_MAX = 300;
 const finishedStates = new Map();
 try {
-  for (const [id, st] of Object.entries(JSON.parse(localStorage.getItem(FINISHED_KEY) || "{}"))) finishedStates.set(id, st);
+  for (const [id, st] of Object.entries(JSON.parse(localStorage.getItem(FINISHED_KEY) || "{}"))) {
+    // A finished series with no maps saved before the forfeit flag existed: fetch it again once to learn whether it was a forfeit.
+    if (st?.finished && st.forfeited === undefined && !(st.games ?? []).some((g) => g.started)) continue;
+    finishedStates.set(id, st);
+  }
 } catch { /* storage may be blocked or corrupt */ }
 function rememberFinished(id, st) {
   finishedStates.set(id, st);
@@ -1317,7 +1324,7 @@ async function loadStates(series, now) {
   const path = apiPath(active, "/series-state");
   const single = async (s) => {
     try {
-      const d = await gql(path, Q.seriesState, { id: s.id });
+      const d = await gql(path, Q.withForfeit(Q.seriesState, active), { id: s.id });
       out.set(s.id, settleState(s, d.seriesState, now));
     } catch {
       out.set(s.id, lastStates.get(s.id) ?? null);
@@ -1329,7 +1336,7 @@ async function loadStates(series, now) {
   await mapLimit(chunks, CONCURRENCY, async (chunk) => {
     if (!chunk.every((s) => /^\d+$/.test(s.id))) return mapLimit(chunk, 1, single);
     try {
-      const d = await gql(path, Q.seriesStates(chunk.map((s) => s.id)), {});
+      const d = await gql(path, Q.withForfeit(Q.seriesStates(chunk.map((s) => s.id)), active), {});
       chunk.forEach((s, i) => out.set(s.id, settleState(s, d?.["s" + i], now)));
     } catch {
       batchOffUntil = Date.now() + 10 * 60e3;

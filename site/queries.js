@@ -2,6 +2,10 @@
 // Series State schema docs.
 
 window.QUERIES = {
+  // GRID's series state says when a series was forfeited. Asked for everywhere except Valorant, whose Riot endpoint
+  // hasn't been checked for the field (an unknown field would fail the whole query).
+  withForfeit: (q, game) => (game === "valorant" ? q : q.replace(/\bfinished(\s+)updatedAt\b/g, "finished$1forfeited$1updatedAt")),
+
   // Central Data: all titles visible to the API key (used to find Dota 2 / CS2 IDs).
   titles: `query Titles { titles { id name nameShortened } }`,
 
