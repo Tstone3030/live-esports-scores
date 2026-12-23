@@ -159,10 +159,10 @@
   function rosterOf(st, teamId) {
     var seen = {}, out = [];
     var add = function (p) { if (p && p.id != null && p.name && !seen[p.id]) { seen[p.id] = 1; out.push({ id: p.id, name: p.name }); } };
-    ((st.teams || []).filter(function (t) { return t.id === teamId; })[0] || { players: [] }).players.forEach(add);
-    (st.games || []).forEach(function (g) {
-      ((g.teams || []).filter(function (t) { return t.id === teamId; })[0] || { players: [] }).players.forEach(add);
-    });
+    // GRID's list query sends teams without a players field, so every one of these may be missing.
+    var playersOf = function (teams) { var t = (teams || []).filter(function (x) { return x && x.id === teamId; })[0]; return (t && t.players) || []; };
+    playersOf(st.teams).forEach(add);
+    (st.games || []).forEach(function (g) { playersOf(g && g.teams).forEach(add); });
     return out;
   }
 
@@ -205,7 +205,9 @@
         var rad = sides[i] === "radiant";
         var kills = rad ? m.radiant_score : m.dire_score;
         var ods = m.players.filter(function (p) { return !!p.isRadiant === rad; });
-        var who = grid ? nameWith(series, grid.st, grid.g, i, ods) : null;
+        var who = null;
+        // Naming is a nicety: whatever goes wrong, the players keep OpenDota's names and the page still draws.
+        if (grid) { try { who = nameWith(series, grid.st, grid.g, i, ods); } catch (e) { who = null; } }
         return Object.assign({}, t, {
           score: kills, kills: kills, won: m.radiant_win === rad,
           players: ods.map(function (p, k) {
@@ -236,7 +238,7 @@
 
   api.apply = function (series, st) {
     if (!heroes) return st;
-    learn(series, st);
+    try { learn(series, st); } catch (e) { /* naming only */ }
     var kind = need(series, st);
     if (!kind) return st;
     var ids = (seriesMatches[series.id] || []).filter(function (id) { return matches[id]; });
@@ -303,7 +305,7 @@
   // fill its players from OpenDota's match, using the match id the live feed gave us.
   api.fillEnded = function (series, st) {
     if (!st || !heroes || st.finished) return st;
-    learn(series, st);
+    try { learn(series, st); } catch (e) { /* naming only */ }
     var out = null;
     var filled = [];
     (st.games || []).forEach(function (g, i) {
