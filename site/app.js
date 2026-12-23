@@ -219,7 +219,7 @@ function card(series, state, onOpen, pending = false) {
   const head = el("div", "meta");
   head.append(el("span", "meta-t", tournamentOf(series) ?? ""));
   if (series.format?.nameShortened) head.append(el("span", "chip fmt", series.format.nameShortened));
-  if (series.cito) head.append(el("span", "chip cito", "Cito")); // a match only Cito lists
+  if (series.cito || state?.source === "cito") head.append(el("span", "chip cito", "Cito")); // a match only Cito lists, or one GRID has no data for
   c.append(head);
 
   // Column labels for the per-map scores (M1, M2, ...), aligned with the team rows below.
@@ -390,6 +390,8 @@ function odStatusLine(series, st) {
 // finished map GRID sent only zeros for gets Cito's player stats. GRID's numbers win once they exist.
 const shownState = (series, st, game) => {
   if (game === "dota2") return window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st)));
+  // A CS2 match GRID has no data for that Cito shows as completed: Cito's score, maps and stats stand in for it.
+  if (game === "cs2" && !series.cito && !st?.started) { const c = window.Cito.noGrid(series, st); if (c) return c; }
   if ((game === "cs2" || game === "valorant") && !series.cito) return withTotals(window.Cito.fill(series, window.Cito.apply(series, st, game), game));
   return st;
 };
@@ -980,10 +982,11 @@ function renderDetail(st) {
   if (st.source === "cito") {
     const noLines = !(teams ?? []).some((t) => (t.players ?? []).length);
     cap.append(el("div", "status stats-note", noLines
-      ? (st.finished || cg?.finished ? "Cito doesn't have player stats for this match yet. They appear once it has processed the match." : "Scores are from Cito. Player stats appear once the match is over.")
+      ? (st.citoWhy === "not_stats_eligible" ? "GRID has no data for this match, and Cito only has the final score. It doesn't provide player stats for it."
+        : st.finished || cg?.finished ? "Cito doesn't have player stats for this match yet. They appear once it has processed the match." : "Scores are from Cito. Player stats appear once the match is over.")
       : !cg && st.citoRosterTotal ? "Scores, players and agents are from Cito. Player stats appear once a map is over."
       : cg?.cito?.rosterOnly ? "Scores, players and agents are from Cito. Player stats appear once this map is over."
-      : `Scores and stats are from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
+      : `${st.citoNoGrid ? "GRID has no data for this match, so the scores and stats are from Cito. " : "Scores and stats are from Cito. "}DMG is estimated from ADR, and ${sn} kills aren't available.`));
   } else if (cg?.citoFill === "snapshot") cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from the live stats Cito reported when the map ended. Cito's final stats will replace them once processed. FB is Cito's entry kills, DMG is estimated from ADR, and ${sn} kills aren't available.`));
   else if (cg?.citoFill) cap.append(el("div", "status stats-note", `GRID has no player stats for this map, so they come from Cito. DMG is estimated from ADR, and ${sn} kills aren't available.`));
   else if (cg?.citoPending) cap.append(el("div", "status stats-note", "GRID hasn't started sending this map yet, so there are no player stats. The round, timer and map score are from Cito, and player stats will appear once GRID has the map."));
