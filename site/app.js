@@ -1251,6 +1251,10 @@ function statusOf(series, state, now) {
 const MAX_FETCHES_PER_REFRESH = 12;
 const CONCURRENCY = 3;
 const lastFetched = new Map(); // series id -> when its state was last requested
+// A series can be finished (forfeited) long before its slot. GRID's state for matches that haven't started is
+// only worth a slow look: every 15 minutes, for matches in the next 36 hours, after everything live or due.
+const SWEEP_MS = 15 * 60e3;
+const SWEEP_HORIZON_MS = 36 * 3600e3;
 
 // Order the fetches so the budget is shared. Matches we have never heard back about (a card stuck on
 // "Checking for result") alternate with matches already being tracked, which go least-recently-fetched
@@ -1258,12 +1262,14 @@ const lastFetched = new Map(); // series id -> when its state was last requested
 // ones never get a turn.
 function fetchOrder(series, now) {
   const start = (s) => new Date(s.startTimeScheduled).getTime();
-  const free = [], unknown = [], tracked = [];
+  const free = [], unknown = [], tracked = [], sweep = [];
   for (const s of series) {
-    if (finishedStates.has(s.id) || start(s) > now + 15 * 60e3 || (noFeed.get(s.id) && now - noFeed.get(s.id) < recheckMs(s, now))) free.push(s);
+    if (finishedStates.has(s.id) || (noFeed.get(s.id) && now - noFeed.get(s.id) < recheckMs(s, now))) free.push(s);
+    else if (start(s) > now + 15 * 60e3) (start(s) < now + SWEEP_HORIZON_MS ? sweep : free).push(s);
     else if (lastStates.has(s.id)) tracked.push(s);
     else unknown.push(s);
   }
+  sweep.sort((a, b) => (lastFetched.get(a.id) ?? 0) - (lastFetched.get(b.id) ?? 0) || start(a) - start(b));
   unknown.sort((a, b) => start(b) - start(a));
   tracked.sort((a, b) => (lastFetched.get(a.id) ?? 0) - (lastFetched.get(b.id) ?? 0));
   const mixed = [];
@@ -1271,7 +1277,7 @@ function fetchOrder(series, now) {
     if (i < unknown.length) mixed.push(unknown[i]);
     if (i < tracked.length) mixed.push(tracked[i]);
   }
-  return [...free, ...mixed];
+  return [...free, ...mixed, ...sweep];
 }
 
 async function mapLimit(items, limit, fn) {
@@ -1285,7 +1291,8 @@ async function mapLimit(items, limit, fn) {
 // 15 minutes from now (no state yet), and not a series GRID recently said it has no state for.
 function wantsFetch(series, now) {
   if (finishedStates.has(series.id)) return false;
-  if (new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return false;
+  const due = new Date(series.startTimeScheduled).getTime();
+  if (due > now + 15 * 60e3) return due < now + SWEEP_HORIZON_MS && now - (lastFetched.get(series.id) ?? 0) >= SWEEP_MS;
   const missed = noFeed.get(series.id);
   return !(missed && now - missed < recheckMs(series, now));
 }
@@ -1295,6 +1302,7 @@ function settleState(series, raw, now) {
   const st = keepStats(raw);
   if (st?.finished) rememberFinished(series.id, st);
   // A missing state mid-match (e.g. between maps) must not make a live match vanish.
+  if (!st && new Date(series.startTimeScheduled).getTime() > now + 15 * 60e3) return lastStates.get(series.id) ?? null; // a slow look ahead found nothing: not a missed feed
   if (!st) {
     if (!lastStates.has(series.id)) {
       noFeed.set(series.id, now);
