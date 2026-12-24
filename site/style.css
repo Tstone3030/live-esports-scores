@@ -413,3 +413,12 @@ body.is-busy .group-head .sk-busy { display:inline; margin-left:12px; }
 /* A match that hasn't started yet, opened to wait for its first round. */
 .chip.scheduled { background:color-mix(in srgb, var(--accent, var(--muted)) 18%, transparent); color:var(--accent, var(--muted)); }
 .detail .round-banner.pre .round-score { font-weight:500; opacity:.8; }
+
+/* Dota 2 health bar */
+.hpbar { position:relative; width:104px; height:16px; margin-left:auto; border-radius:4px; overflow:hidden; background:color-mix(in srgb, var(--fg) 12%, transparent); }
+.hpbar i { position:absolute; inset:0 auto 0 0; }
+.hpbar.high i { background:#2e9e5b; }
+.hpbar.mid i { background:#c98a1b; }
+.hpbar.low i { background:#d64545; }
+.hpbar.dead { background:color-mix(in srgb, #d64545 22%, transparent); }
+.hpbar span { position:relative; display:block; text-align:center; font-size:.68rem; font-weight:700; line-height:16px; color:var(--fg); text-shadow:0 0 3px var(--card, rgba(0,0,0,.45)); font-variant-numeric:tabular-nums; }

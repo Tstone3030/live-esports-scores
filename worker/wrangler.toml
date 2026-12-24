@@ -11,7 +11,7 @@ ALLOWED_ORIGIN = "https://tstone3030.github.io"
 
 # OpenDota live feed. The key itself is a secret:  npx wrangler secret put OPENDOTA_API_KEY
 OPENDOTA_DAILY_CAP = "5000"
-OPENDOTA_CACHE_SECONDS = "15"
+OPENDOTA_CACHE_SECONDS = "10"
 
 # Cito (CS2 and Valorant). The key is a secret:  npx wrangler secret put CITO_API_KEY
 # Pro plan: 250,000 calls a month (about 8,300 a day).

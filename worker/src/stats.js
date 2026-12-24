@@ -12,7 +12,7 @@ import { ttlFor } from "./ttl.js";
 
 const FLUSH_MS = 30_000;
 const KEEP_DAYS = 31;
-const DEFAULT_CACHE_SECONDS = 15;
+const DEFAULT_CACHE_SECONDS = 10;
 const DEFAULT_DAILY_CAP = 5000;
 const BACKOFF_MS = 30_000;
 const STALE_MAX_MS = 120_000;

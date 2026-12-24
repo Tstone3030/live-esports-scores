@@ -4,8 +4,8 @@
 // replaces a map GRID has already finished, and any problem leaves the GRID data untouched.
 (function () {
   var KEY = "odOverlay";
-  var POLL_MS = 15000; // same as the Worker's shared copy, so a viewer never gets older data than that
-  var END_CHECKS = 2; // a map ends only after this many polls in a row say so (about 30s)
+  var POLL_MS = 10000; // same as the Worker's shared copy (OPENDOTA_CACHE_SECONDS); GRID's boxscore keeps its own, slower timer
+  var END_CHECKS = 3; // a map ends only after this many polls in a row say so (about 30s)
   var MAX_AGE_COMP = 90; // seconds of feed-row age to add to the clock, at most
 
   var on = true;
