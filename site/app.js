@@ -595,6 +595,28 @@ function healthText(p) {
   return p.maxHealth ? `${p.currentHealth}/${p.maxHealth} HP` : `${p.currentHealth} HP`;
 }
 
+// Dota 2's health as a bar with the figures on it. Without a maximum to measure against, the plain text stays.
+function healthBar(p) {
+  const text = healthText(p);
+  const hp = !p.alive ? 0 : p.currentHealth;
+  if (text == null || hp == null || (p.alive && !p.maxHealth)) return text;
+  const pct = p.alive ? Math.max(0, Math.min(100, (hp / p.maxHealth) * 100)) : 0;
+  const bar = el("div", "hpbar " + (!p.alive ? "dead" : pct > 50 ? "high" : pct > 25 ? "mid" : "low"));
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", "Health " + text);
+  const fill = el("i");
+  fill.style.width = pct + "%";
+  bar.append(fill, el("span", null, p.alive ? `${hp}/${p.maxHealth}` : "Dead"));
+  return bar;
+}
+
+// GRID writes Dota 2 hero names in lower case ("queen of pain"). Names that already have capitals are left alone.
+const heroName = (p) => {
+  const n = p.character?.name;
+  if (!n || n !== n.toLowerCase()) return n;
+  return n.replace(/(^|[\s-])([a-z]+)/g, (m, sep, w) => sep + (sep && (w === "of" || w === "the") ? w : w[0].toUpperCase() + w.slice(1)));
+};
+
 // Games combined by the "Maps 1+2" tab: first 2 of a best-of-3, first 3 of a best-of-5.
 function comboCount(st) {
   const n = Number(/(\d+)/.exec(st.format ?? "")?.[1]);
@@ -668,8 +690,8 @@ function teamData(game, view, players) {
     };
   }
   return {
-    headers: ["Player", "Hero", "K", "D", "A", "Net worth", "XP", "Status"],
-    rows: sorted.map((p) => [p.name, p.character?.name, p.kills, p.deaths, p.killAssistsGiven, p.netWorth, p.experiencePoints, healthText(p)]),
+    headers: ["Player", "Hero", "K", "D", "A", "Net worth", "XP", "Health"],
+    rows: sorted.map((p) => [p.name, heroName(p), p.kills, p.deaths, p.killAssistsGiven, p.netWorth, p.experiencePoints, healthBar(p)]),
   };
 }
 
@@ -702,7 +724,11 @@ function boxscore(game, view, teams, series) {
     body.append(tr);
     d.rows.forEach((r) => {
       const row = el("tr");
-      r.forEach((c, i) => row.append(el("td", cls[i], fmt(c))));
+      r.forEach((c, i) => {
+        const cell = el("td", cls[i], c instanceof Node ? null : fmt(c));
+        if (c instanceof Node) cell.append(c);
+        row.append(cell);
+      });
       if (narrow) row.append(el("td", "fill"));
       body.append(row);
     });
