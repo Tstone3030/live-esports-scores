@@ -393,7 +393,7 @@ const shownState = (series, st, game) => {
   try { return shownStateRaw(series, st, game); } catch (e) { console.error("overlay failed:", e); return st; }
 };
 const shownStateRaw = (series, st, game) => {
-  if (game === "dota2") return window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st)));
+  if (game === "dota2") return window.ODFallback.placeholders(series, window.ODFallback.fillEnded(series, window.ODOverlay.apply(series, window.ODFallback.apply(series, st))));
   // A CS2 match GRID has no data for that Cito shows as completed: Cito's score, maps and stats stand in for it.
   if (game === "cs2" && !series.cito && !st?.started) { const c = window.Cito.noGrid(series, st); if (c) return c; }
   if ((game === "cs2" || game === "valorant") && !series.cito) return withTotals(window.Cito.fill(series, window.Cito.apply(series, st, game), game));
@@ -981,7 +981,7 @@ function renderDetail(st) {
     cap.append(roundBased(game) ? roundBanner(st.games[view], st.updatedAt, game) : dotaBanner(st.games[view], view));
   }
 
-  let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st)) : st.games?.[view]?.teams;
+  let teams = view === "total" ? st.teams : view === "combo" ? comboTeams(comboGames(st).filter((g) => !g.ph)) : st.games?.[view]?.teams; // ph: GRID sent a placeholder
   if (roundBased(game)) {
     const src = view === "total" ? st.games ?? [] : view === "combo" ? comboGames(st) : [st.games?.[view]].filter(Boolean);
     const ex = roundExtras(src, game === "valorant" ? /^operator$/i : /awp/i);
@@ -1004,7 +1004,16 @@ function renderDetail(st) {
     }
   }
   const odGame = typeof view === "number" ? st.games?.[view]?.od : null;
-  if (odGame) cap.append(el("div", "status stats-note", odGame.fallback
+  const phGame = typeof view === "number" ? st.games?.[view] : null;
+  if (view === "total" || view === "combo") {
+    const left = (view === "combo" ? comboGames(st) : st.games ?? []).filter((g) => g.ph).map((g) => st.games.indexOf(g) + 1);
+    if (left.length) cap.append(el("div", "status stats-note", `Map ${left.join(", ")} has no player stats yet, so these totals don't include it.`));
+  }
+  if (phGame?.ph) cap.append(el("div", "status stats-note", (phGame.ph === "lineup"
+    ? "GRID isn't sending player stats for this map yet, so they show as –. Players and heroes are from OpenDota."
+    : "GRID isn't sending player stats for this map yet, and OpenDota has no lineup for it, so no players are listed.")
+    + (odGame && !odGame.ended ? " Kills and clock are from OpenDota." : "")));
+  else if (odGame) cap.append(el("div", "status stats-note", odGame.fallback
     ? "GRID has no player stats for this map, so they come from OpenDota."
     : odGame.ended
     ? "OpenDota reports this map is over. GRID's final score and player stats will follow."

@@ -445,6 +445,67 @@
     return changed;
   }
 
+  // GRID sometimes sends a Dota 2 map as a placeholder: whole team rosters, no heroes, every stat zero. Those aren't
+  // the players in the map, so show the ones OpenDota's live feed lists instead (no stats: dashes), or nobody when it
+  // has no game, and keep the map out of the series totals. A map with any hero or stat is left exactly as GRID sent it,
+  // however many players it lists, so a substitute always shows. Runs after the fills, on what is about to be shown.
+  function isPlaceholder(g) {
+    if (!g.started || (g.od && g.od.fallback)) return false;
+    var ps = (g.teams || []).reduce(function (a, t) { return a.concat(t.players || []); }, []);
+    return ps.length > 0 && ps.every(function (p) { return !(p.character && p.character.name) && !p.kills && !p.deaths && !p.killAssistsGiven && !p.netWorth; });
+  }
+
+  var heroFlight = false;
+  async function loadHeroes() {
+    if (heroes || heroFlight || retryAt.get("heroes") > Date.now()) return;
+    heroFlight = true;
+    try {
+      var h = await get("/opendota/heroes");
+      if (h.json) { heroes = h.json; save(K_HEROES, { at: Date.now(), map: heroes }); api.onChange(); }
+      else retryAt.set("heroes", Date.now() + RETRY_MS);
+    } catch (e) {
+      retryAt.set("heroes", Date.now() + RETRY_MS);
+    } finally {
+      heroFlight = false;
+    }
+  }
+
+  // The players of one side of a live-feed game, as GRID-shaped rows with no stats.
+  function lineup(series, st, g, teamIdx, row, side) {
+    var od = (row.players || []).filter(function (p) { return p.team === (side === "radiant" ? 0 : 1); });
+    var who = nameWith(series, st, g, teamIdx, od);
+    return od.map(function (p, i) {
+      if (p.account_id > 0) odIds[pid(p)] = String(p.account_id); // so roles can be looked up
+      return {
+        id: pid(p), name: (who[i] && who[i].name) || (p.name || "").trim() || p.personaname || "Player " + (i + 1),
+        kills: null, deaths: null, killAssistsGiven: null, netWorth: null, experiencePoints: null,
+        character: { name: (heroes && heroes[p.hero_id]) || null }, alive: null,
+      };
+    });
+  }
+
+  api.placeholders = function (series, st) {
+    if (!st || !(st.games || []).some(isPlaceholder)) return st;
+    var rows = window.ODOverlay.liveRows(series.id);
+    var ask = [];
+    var games = st.games.map(function (g, i) {
+      if (!isPlaceholder(g)) return g;
+      var row = rows.filter(function (r) { return r.n === i + 1; }).pop();
+      var sides = row && H.sides((g.teams || []).map(function (t) { return t.name; }), row.g.team_name_radiant, row.g.team_name_dire);
+      if (sides) {
+        loadHeroes();
+        g.teams.forEach(function (t) { (t.players || []).forEach(function (p) { ask.push(String(p.id)); }); });
+      }
+      var teams = (g.teams || []).map(function (t, j) { return Object.assign({}, t, { players: sides ? lineup(series, st, g, j, row.g, sides[j]) : [] }); });
+      var listed = teams.some(function (t) { return t.players.length; });
+      return Object.assign({}, g, { teams: teams, ph: listed ? "lineup" : "none" });
+    });
+    if (ask.length) fetchSteam(ask); // GRID names for the lineup are matched by Steam account
+    var real = games.filter(function (g) { return g.started && !g.ph; });
+    var tot = totals(real, (st.teams || []).map(function (t) { return t.id; }));
+    return Object.assign({}, st, { games: games, teams: (st.teams || []).map(function (t, i) { return Object.assign({}, t, { players: tot[i] }); }) });
+  };
+
   // Called with the Dota 2 rows on screen: [{ s, st }]. Looks only when something needs it.
   api.consider = async function (rows) {
     lookupSteam(rows);
