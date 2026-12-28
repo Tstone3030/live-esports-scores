@@ -665,7 +665,7 @@ function cleanName(name) {
 
 function teamData(game, view, players) {
   let sorted = (players ?? []).map((p) => ({ ...p, name: cleanName(p.name) })).sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
-  if (game === "dota2") sorted = window.DotaRoles.order(sorted); // by role on the dev site; unchanged elsewhere
+  if (game === "dota2") sorted = window.DotaRoles.order(sorted); // by role where it is known
   if (game === "valorant") {
     if (view === "combo") return { headers: ["Player", "K", "D", "A", "DMG", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) };
     if (view === "total") return { headers: ["Player", "K", "D", "A", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]) };

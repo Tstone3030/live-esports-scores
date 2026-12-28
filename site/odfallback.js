@@ -414,7 +414,8 @@
   async function fetchSteam(ids) {
     var learned = false;
     while (steamFlight) learned = (await steamFlight) || learned; // one lookup at a time
-    ids = ids.filter(function (id) { return /^\d{1,9}$/.test(id) && !steamFresh(steam[id]); }).slice(0, 20);
+    // A player still shown under an OpenDota name carries an account id, not a GRID one: nothing to ask GRID about.
+    ids = ids.filter(function (id) { return /^\d{1,9}$/.test(id) && !odIds[id] && !steamFresh(steam[id]); }).slice(0, 20);
     if (!ids.length || retryAt.get("steam") > Date.now()) return learned;
     steamFlight = askSteam(ids);
     var changed = await steamFlight;

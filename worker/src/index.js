@@ -293,8 +293,8 @@ export default {
       }
     }
 
-    // ---- Dota 2 players' usual roles, from their recent tournament games on OpenDota. Dev environment only for now. ----
-    if (env.DEV_GATE && request.method === "GET" && url.pathname === "/opendota/roles") {
+    // ---- Dota 2 players' usual roles, from their recent tournament games on OpenDota. ----
+    if (request.method === "GET" && url.pathname === "/opendota/roles") {
       if (!originOk(env, request, request.headers.get("Origin"))) return new Response("Forbidden origin", { status: 403, headers });
       const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json", ...NO_STORE } });
       if (!env.OPENDOTA_API_KEY || !env.STATS) return reply(503, { error: "OpenDota is not configured on the Worker" });

@@ -1,5 +1,5 @@
 // Dota 2: orders each team's players by role: Carry, Mid, Offlaner, Soft support, Hard support.
-// Dev site only for now. A player's usual role comes from their recent tournament games on OpenDota
+// A player's usual role comes from their recent tournament games on OpenDota
 // (worked out by the Worker); the list below overrides it.
 
 // ---- Set a player's role by hand here when the order is wrong ----
@@ -9,7 +9,6 @@ window.DOTA_ROLES = {
 };
 
 (function () {
-  var on = !!(window.CONFIG && window.CONFIG.ENV === "dev");
   var KEY = "dotaRoles.v1", KEEP_MS = 86400e3, RETRY_MS = 5 * 60e3;
   var load = function () { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   var roles = load(); // OpenDota account id -> { w: [share of games in roles 1..5] or [], at }
@@ -51,7 +50,6 @@ window.DOTA_ROLES = {
   // players: one team, already in the fallback order (by kills). Returns them in role order, or unchanged when
   // nothing is known about any of them.
   function order(players) {
-    if (!on) return players;
     var shares = players.map(sharesOf);
     if (!shares.some(Boolean)) return players;
     var farm = players.map(function (p) { return p.netWorth || 0; });
@@ -76,7 +74,7 @@ window.DOTA_ROLES = {
 
   // Looks up whatever isn't known yet for the players of the open match. onChange redraws it.
   async function consider(st) {
-    if (!on || !st || busy || retryAt > Date.now()) return;
+    if (!st || busy || retryAt > Date.now()) return;
     var ids = [];
     var teams = (st.teams || []).concat.apply(st.teams || [], (st.games || []).map(function (g) { return g.teams || []; }));
     teams.forEach(function (t) { (t.players || []).forEach(function (p) { if (ids.indexOf(String(p.id)) < 0) ids.push(String(p.id)); }); });
