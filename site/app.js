@@ -540,7 +540,7 @@ const lastDetail = new Map(); // last good state per series, shown if a refresh 
 
 const fmt = (v) => (v == null ? "–" : String(v));
 
-const TEXT_COLS = new Set(["Player", "Hero", "Agent", "Status"]);
+const TEXT_COLS = new Set(["Player", "Hero", "Agent"]);
 
 function table(headers, rows) {
   const t = el("table", "stats");
@@ -597,7 +597,7 @@ function healthText(p) {
   return p.maxHealth ? `${p.currentHealth}/${p.maxHealth} HP` : `${p.currentHealth} HP`;
 }
 
-// Dota 2's health as a bar with the figures on it. Without a maximum to measure against, the plain text stays.
+// Health as a bar with the figures on it. Without a maximum to measure against, the plain text stays.
 function healthBar(p) {
   const text = healthText(p);
   const hp = !p.alive ? 0 : p.currentHealth;
@@ -611,6 +611,9 @@ function healthBar(p) {
   bar.append(fill, el("span", null, p.alive ? `${hp}/${p.maxHealth}` : "Dead"));
   return bar;
 }
+
+// CS2 and Valorant players spawn with 100 health, and GRID sends no maximum for them (anything above 100 fills the bar).
+const roundHealth = (p) => healthBar({ ...p, maxHealth: p.maxHealth || Math.max(100, p.currentHealth ?? 0) });
 
 // GRID writes Dota 2 hero names in lower case ("queen of pain"). Names that already have capitals are left alone.
 const heroName = (p) => {
@@ -672,8 +675,8 @@ function teamData(game, view, players) {
     if (view === "combo") return { headers: ["Player", "K", "D", "A", "DMG", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) };
     if (view === "total") return { headers: ["Player", "K", "D", "A", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]) };
     return {
-      headers: ["Player", "Agent", "K", "D", "A", "DMG", "FB", "OP", "Credits", "Loadout", "Status"],
-      rows: sorted.map((p) => [p.name, agentName(p), p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, p.loadoutValue, healthText(p)]),
+      headers: ["Player", "Agent", "K", "D", "A", "DMG", "FB", "OP", "Credits", "Loadout", "Health"],
+      rows: sorted.map((p) => [p.name, agentName(p), p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, p.loadoutValue, roundHealth(p)]),
     };
   }
   if (view === "combo") {
@@ -688,8 +691,8 @@ function teamData(game, view, players) {
   }
   if (game === "cs2") {
     return {
-      headers: ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP", "Money", "Status"],
-      rows: sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, healthText(p)]),
+      headers: ["Player", "K(HS)", "D", "A", "DMG", "FB", "AWP", "Money", "Health"],
+      rows: sorted.map((p) => [p.name, kHs(p), p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp, p.money, roundHealth(p)]),
     };
   }
   return {
