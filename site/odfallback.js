@@ -31,11 +31,12 @@
   // GRID player id -> { acc: [OpenDota account ids], at }: the Steam accounts GRID links to each player.
   var K_STEAM = "gridSteam.v1";
   var steam = load(K_STEAM, {});
-  var steamBusy = false;
+  var steamFlight = null; // the lookup under way, if any
   var STEAM_KEEP_MS = 7 * 86400e3, STEAM_NONE_MS = 86400e3;
   var steamFresh = function (e) { return !!e && Date.now() - e.at < (e.acc.length ? STEAM_KEEP_MS : STEAM_NONE_MS); };
   // OpenDota's account id is the 64-bit Steam id minus this. The numbers are too big for ordinary arithmetic.
   var STEAM_BASE = BigInt("76561197960265728");
+  var odIds = {}; // ids of players shown under their OpenDota name -> their account id
 
   var api = { onChange: function () {} };
 
@@ -239,6 +240,7 @@
     return res;
   }
   function toPlayer(p, i) {
+    if (p.account_id > 0) odIds[pid(p)] = String(p.account_id);
     return {
       id: pid(p), name: (p.name || "").trim() || p.personaname || "Player " + (i + 1),
       kills: p.kills, deaths: p.deaths, killAssistsGiven: p.assists, netWorth: p.net_worth, experiencePoints: p.total_xp,
@@ -392,7 +394,6 @@
   // Asks the Worker for the Steam accounts of the players in any series that has a map to fill from OpenDota.
   // Only an open match lists its players, so list cards ask for nothing. Never holds up the fill itself.
   async function lookupSteam(rows) {
-    if (steamBusy || retryAt.get("steam") > Date.now()) return;
     var ids = [];
     rows.forEach(function (r) {
       if (!r.st) return; // GRID lists no players for it
@@ -406,8 +407,22 @@
         });
       });
     });
-    if (!ids.length) return;
-    steamBusy = true;
+    await fetchSteam(ids);
+  }
+
+  // Fetches and keeps the accounts of these GRID players. True when it learned some.
+  async function fetchSteam(ids) {
+    var learned = false;
+    while (steamFlight) learned = (await steamFlight) || learned; // one lookup at a time
+    ids = ids.filter(function (id) { return /^\d{1,9}$/.test(id) && !steamFresh(steam[id]); }).slice(0, 20);
+    if (!ids.length || retryAt.get("steam") > Date.now()) return learned;
+    steamFlight = askSteam(ids);
+    var changed = await steamFlight;
+    if (changed) api.onChange();
+    return changed || learned;
+  }
+
+  async function askSteam(ids) {
     var changed = false;
     try {
       var res = await get("/grid/steam?ids=" + ids.join(","));
@@ -424,9 +439,9 @@
     } catch (e) {
       retryAt.set("steam", Date.now() + RETRY_MS); // the other ways of matching names still work
     } finally {
-      steamBusy = false;
+      steamFlight = null;
     }
-    if (changed) api.onChange();
+    return changed;
   }
 
   // Called with the Dota 2 rows on screen: [{ s, st }]. Looks only when something needs it.
@@ -486,6 +501,14 @@
     }
     if (changed) api.onChange();
   };
+
+  // The OpenDota accounts known for a player on screen (a GRID id, or an OpenDota one). Used for role ordering.
+  api.accounts = function (id) {
+    var e = steam[String(id)];
+    if (e && e.acc.length) return e.acc;
+    return odIds[String(id)] ? [odIds[String(id)]] : [];
+  };
+  api.ensureAccounts = fetchSteam;
 
   window.ODFallback = api;
 })();
