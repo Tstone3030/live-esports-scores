@@ -160,6 +160,27 @@ const ADMIN_LOCK_MS = 15 * 60_000; // ...and how long the lockout lasts
 const GRID_STALE_MS = 5 * 60_000; // an expired copy is served instead of an error for this long when GRID fails or rate-limits
 const STEAM_KEEP_MS = 7 * 86400_000; // a player's Steam accounts are kept this long...
 const STEAM_NONE_MS = 86400_000; // ...and "GRID lists none" is asked again after this
+const ROLE_KEEP_MS = 3 * 86400_000; // a Dota 2 player's usual role is kept this long (a day when there are no games to go by)
+const ROLE_GAMES = 15; // tournament games looked at, newest counting most
+const ROLE_DECAY = 0.8;
+const CORE_LAST_HITS_PER_MINUTE = 4; // in a side lane, farming at least this fast means core rather than support
+
+// Share of recent games in each role [Carry, Mid, Offlaner, Soft support, Hard support], or [] with nothing to go by.
+// OpenDota's lane_role: 1 safe lane, 2 mid, 3 off lane.
+export function roleShares(games) {
+  const used = games
+    .filter((g) => [1, 2, 3].includes(g.lane_role) && g.duration > 600 && g.last_hits != null)
+    .sort((a, b) => b.start_time - a.start_time)
+    .slice(0, ROLE_GAMES);
+  const w = [0, 0, 0, 0, 0];
+  used.forEach((g, i) => {
+    const core = g.last_hits / (g.duration / 60) >= CORE_LAST_HITS_PER_MINUTE;
+    const role = g.lane_role === 2 ? 2 : g.lane_role === 1 ? (core ? 1 : 5) : core ? 3 : 4;
+    w[role - 1] += ROLE_DECAY ** i;
+  });
+  const total = w.reduce((a, b) => a + b, 0);
+  return total ? w.map((v) => Math.round((v / total) * 1000) / 1000) : [];
+}
 
 export class Stats extends DurableObject {
   constructor(ctx, env) {
@@ -558,6 +579,32 @@ export class Stats extends DurableObject {
       players[id] = list;
     }
     return Object.keys(players).length ? { status: 200, players, counts: { grid_calls: 1 } } : failed;
+  }
+
+  // Usual roles for Dota 2 players (OpenDota account ids): one call each, stored and shared by every viewer.
+  // Players OpenDota couldn't be asked about (cap or error) are left out.
+  async playerRoles(ids) {
+    const players = {};
+    await Promise.all(ids.map(async (id) => {
+      const key = "role:" + id;
+      let body = this.persisted(key, ROLE_KEEP_MS);
+      if (body === "[]" && !this.persisted(key, STEAM_NONE_MS)) body = null;
+      if (!body) {
+        body = await this.shared(key, async () => {
+          const r = await this.odGet(`/api/players/${id}/matches?lobby_type=1&limit=30&significant=0&project=lane_role&project=last_hits&project=duration&project=start_time`);
+          if (!r.ok) return null;
+          let games;
+          try { games = JSON.parse(r.text); } catch { return null; }
+          if (!Array.isArray(games)) return null;
+          const made = JSON.stringify(roleShares(games));
+          this.keep(key, made);
+          return made;
+        });
+      } else this.add("cache_hits");
+      if (body) players[id] = JSON.parse(body);
+    }));
+    this.maybeFlush();
+    return players;
   }
 
   // Counts a real upstream call against the per-minute budget. False once the budget for this key is used up.

@@ -664,7 +664,8 @@ function cleanName(name) {
 }
 
 function teamData(game, view, players) {
-  const sorted = (players ?? []).map((p) => ({ ...p, name: cleanName(p.name) })).sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  let sorted = (players ?? []).map((p) => ({ ...p, name: cleanName(p.name) })).sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+  if (game === "dota2") sorted = window.DotaRoles.order(sorted); // by role where it is known
   if (game === "valorant") {
     if (view === "combo") return { headers: ["Player", "K", "D", "A", "DMG", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.damageDealt, p.fb, p.awp]) };
     if (view === "total") return { headers: ["Player", "K", "D", "A", "FB", "OP"], rows: sorted.map((p) => [p.name, p.kills, p.deaths, p.killAssistsGiven, p.fb, p.awp]) };
@@ -1068,6 +1069,7 @@ async function refreshDetail() {
     else if (!sel.series.cito) window.Cito.consider([{ s: sel.series, st }], sel.game);
     const shown = shownOrPre(sel.series, st, sel.game);
     if (!shown) throw new Error("No stats available for this match yet");
+    if (sel.game === "dota2") window.DotaRoles.consider(shown);
     lastDetail.set(sel.series.id, { st, at: new Date() });
     if (!sel.series.cito) persistLive();
     checkSounds(sel.series.id, shown, sel.game);
@@ -1523,6 +1525,7 @@ window.ODOverlay.onChange = () => {
   } else if (active === "dota2") renderRows();
 };
 window.ODFallback.onChange = window.ODOverlay.onChange;
+window.DotaRoles.onChange = window.ODOverlay.onChange;
 document.querySelectorAll("[data-dev-only]").forEach((e) => { e.hidden = !DEV; });
 document.querySelectorAll("[data-od-toggle]").forEach((b) =>
   b.addEventListener("click", () => {

@@ -293,6 +293,17 @@ export default {
       }
     }
 
+    // ---- Dota 2 players' usual roles, from their recent tournament games on OpenDota. ----
+    if (request.method === "GET" && url.pathname === "/opendota/roles") {
+      if (!originOk(env, request, request.headers.get("Origin"))) return new Response("Forbidden origin", { status: 403, headers });
+      const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json", ...NO_STORE } });
+      if (!env.OPENDOTA_API_KEY || !env.STATS) return reply(503, { error: "OpenDota is not configured on the Worker" });
+      const ids = [...new Set((url.searchParams.get("ids") ?? "").split(","))];
+      if (ids.length > 20 || !ids.every((id) => /^\d{1,10}$/.test(id))) return reply(400, { error: "ids must be up to 20 account ids" });
+      track(env, ctx, request, { requests: 1 });
+      return reply(200, { players: await statsStub(env).playerRoles(ids) });
+    }
+
     // ---- OpenDota: the live feed (one shared copy for every viewer), plus recent pro matches,
     // one finished match and the hero list for the finished-match fallback. All of it goes
     // through one daily call cap. ----
