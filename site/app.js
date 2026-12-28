@@ -285,6 +285,8 @@ function card(series, state, onOpen, pending = false) {
 // "Pacific - LCQ (Regional Qualifier: Regional Qualifier)"; its short name is only the stage.
 // So Valorant regional events show as "VCT <Region>", and other games use the parent event's
 // short name, falling back to the full name without the stage.
+const isGridTest = (s) => [s.tournament?.name, s.tournament?.nameShortened, s.tournament?.parent?.name].some((n) => /\bgrid[-_ ]?test\b/i.test(n ?? ""));
+
 function tournamentOf(s) {
   const t = s.tournament;
   if (!t) return null;
@@ -1444,8 +1446,8 @@ async function refresh() {
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
     const all = await fetchSeriesWindow(apiPath(game, "/central-data"), ids[game], midnight.getTime(), Math.ceil((now + 24 * 3600e3) / 600e3) * 600e3); // end rounded to 10 min so viewers share the Worker cache
-    // Hide GRID test games (LOOPFEED) even if the server-side type filter let one through.
-    const series = all.filter((s) => s.type !== "LOOPFEED");
+    // Hide GRID test games: LOOPFEED ones even if the server-side type filter let one through, and GRID's own GRID-TEST matches.
+    const series = all.filter((s) => s.type !== "LOOPFEED" && !isGridTest(s));
     if (active !== game) return; // switched tabs while the list was loading: this list is for the other game
     const fetched = await loadStates(series, now);
     persistLive();
